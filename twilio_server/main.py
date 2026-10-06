@@ -8,6 +8,7 @@ import os
 import re
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime
 from urllib.parse import parse_qs, urlencode
 
@@ -23,6 +24,7 @@ from twilio.twiml.voice_response import Connect, VoiceResponse
 load_dotenv()
 
 import call_screening
+from call_intake import IntakeDrafts
 import mongo_tool
 import worker_client
 from call_events import finish_call, watch_call
@@ -91,7 +93,21 @@ if not VOICE_API_TOKEN:
 
 twilio_client = Client(os.getenv("TWILIO_ACCOUNT_SID"), TWILIO_AUTH_TOKEN)
 twilio_signatures = RequestValidator(TWILIO_AUTH_TOKEN)
-app = FastAPI()
+# How often each copy of the service looks for notes from calls that died with it.
+SWEEP_INTERVAL = 60
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    sweeper = asyncio.create_task(sweep_forever())
+    try:
+        yield
+    finally:
+        sweeper.cancel()
+        await asyncio.gather(sweeper, return_exceptions=True)
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 def form_fields(body):
@@ -166,6 +182,7 @@ events = EventStream(contexts.redis)
 jobs = JobStore(contexts.redis, enqueue=lambda job_id: worker_client.enqueue_job(job_id))
 callbacks = CallbackStore.from_env(contexts.redis, os.environ)
 screener = call_screening.CallScreener.from_env(contexts.redis, twilio_client, os.environ)
+drafts = IntakeDrafts(contexts.redis)
 # A caller ID showing one of these, or sharing their first six digits, is spoofed.
 OWN_NUMBERS = [TWILIO_FROM_NUMBER] + [n.strip() for n in os.getenv("SCREENING_OWN_NUMBERS", "").split(",") if n.strip()]
 # 1 sends Samarth a screening note for every inbound call, not just risky ones.
@@ -336,33 +353,122 @@ INTAKE_FIELDS = ("caller_name", "organization", "role", "reason", "referral", "c
                  "email", "urgency", "details")
 
 
-def intake_text(call, intake):
-    """The Discord note for an incoming caller: who, why, and how to reach them."""
+INTAKE_HEADS = {
+    "complete": "Incoming call from {who}",
+    "ended": "Call ended before the details were finished: {who}",
+    "recovered": "Recovered notes from an interrupted call: {who}",
+}
+
+
+def intake_text(call, intake, status="complete", verdict=None):
+    """The Discord note for an incoming caller: who, why, and how to reach them.
+    A note from a call that ended early says so, and carries the screening when
+    it wasn't a low-risk call."""
     screening = call.get("screening") or {}
-    number = screening.get("number") or call.get("caller_number") or "a withheld number"
-    who = ", ".join(v for v in (intake.get("role"), intake.get("organization")) if v)
-    head = f"Incoming call from {intake.get('caller_name') or 'an unnamed caller'}" + (f" ({who})" if who else "")
+    number = screening.get("number") or call.get("number") or call.get("caller_number") or "a withheld number"
+    role = ", ".join(v for v in (intake.get("role"), intake.get("organization")) if v)
+    who = (intake.get("caller_name") or "an unnamed caller") + (f" ({role})" if role else "")
     risk = call_screening.level_for(screening.get("score", 0)) if screening else None
-    lines = [head, f"Calling from: {number}" + (f", {screening['location']}" if screening.get("location") else "")
+    lines = [INTAKE_HEADS[status].format(who=who),
+             f"Calling from: {number}" + (f", {screening['location']}" if screening.get("location") else "")
              + (f" · screening {risk}" if risk else "")]
     for label, key in (("Reason", "reason"), ("Got the number from", "referral"),
                        ("Callback number", "callback_number"), ("Email", "email"),
                        ("Urgency", "urgency"), ("Details", "details")):
         if intake.get(key):
             lines.append(f"{label}: {intake[key]}")
+    if status != "complete":
+        missing = [label for label, key in (("reason", "reason"), ("name", "caller_name"),
+                                            ("callback number", "callback_number")) if not intake.get(key)]
+        if missing:
+            lines.append("Not collected: " + ", ".join(missing))
+    if verdict and verdict["level"] != "low":
+        lines.append(f"Screening: {verdict['level'].upper()} risk. " + "; ".join(verdict["reasons"][:4]))
     return "\n".join(lines)
 
 
-def record_intake(call, intake):
-    """Save an incoming caller's intake and post it; the post is queued even if saving fails."""
+def record_intake(call, intake, status="complete", verdict=None):
+    """Save an incoming caller's intake and post it; the post is queued even if saving fails.
+    Only a complete intake reports a failed post into the call: the others run after it."""
     try:
         intake_id = mongo_tool.save_call_intake(call.get("call_sid", ""), {
-            "number": (call.get("screening") or {}).get("number") or call.get("caller_number"), **intake})
+            "number": (call.get("screening") or {}).get("number") or call.get("number") or call.get("caller_number"),
+            "status": status, **intake})
     except Exception as exc:
         logger.warning("Call intake not saved (%s: %s)", type(exc).__name__, exc)
         intake_id = None
-    relayed = queue_discord_message(intake_text(call, intake), call.get("channel"))
+    channel = call.get("channel") if status == "complete" else None
+    relayed = queue_discord_message(intake_text(call, intake, status, verdict), channel)
     return intake_id, relayed
+
+
+def draft_meta(call):
+    """What a recovered draft needs to describe the call without its context."""
+    screening = call.get("screening")
+    return {"number": (screening or {}).get("number") or call.get("caller_number"), "screening": screening}
+
+
+def merge_intake_draft(call, fields):
+    """Merge answers into the call's in-memory draft; the merged answers. Runs
+    before anything is awaited, so a hang-up an instant later still has them."""
+    merged = call.setdefault("intake_draft", {})
+    merged.update({k: v for k, v in fields.items() if v})
+    return dict(merged)
+
+
+def save_intake_draft(call, fields):
+    """Keep a copy of the draft in Redis, for a process that dies mid-call."""
+    if call.get("call_sid"):
+        try:
+            drafts.update(call["call_sid"], fields, draft_meta(call))
+        except Exception as exc:
+            # The in-memory copy still covers a hang-up; only a crash would lose it.
+            logger.warning("Intake draft not saved to Redis (%s: %s)", type(exc).__name__, exc)
+
+
+def finish_call_records(call):
+    """At hang-up: post what an incoming caller told us, even if Luma hadn't
+    finished; otherwise fall back to the screening report for a risky call."""
+    stored = None
+    if call.get("call_sid"):
+        try:
+            stored = drafts.take(call["call_sid"])
+        except Exception as exc:
+            logger.warning("Intake draft not claimed (%s: %s)", type(exc).__name__, exc)
+    if call.get("screening_reported") or call.get("intake_recorded"):
+        return
+    fields = {**((stored or {}).get("fields") or {}), **(call.get("intake_draft") or {})}
+    if fields:
+        screening = call.get("screening")
+        lookup = screener.lookup(screening["number"]) if (screening or {}).get("number") else None
+        verdict = call_screening.assess(screening, lookup) if screening else None
+        call["intake_recorded"] = True
+        record_intake(dict(call, channel=None), fields, "ended", verdict)
+        logger.info("Posted unfinished intake at hang-up call=%s", call.get("call_sid"))
+        return
+    report_screened_call_end(call)
+
+
+def sweep_orphaned_intakes(idle_seconds=120):
+    """Post drafts left by calls that ended without their clean-up: the process
+    died or was redeployed mid-call. A call still marked live is left alone."""
+    for call_sid in drafts.stale(idle_seconds):
+        channel = "call:" + call_sid
+        if valid_channel(channel) and events.is_live(channel):
+            continue
+        stored = drafts.take(call_sid)
+        if stored and stored.get("fields"):
+            record_intake(dict(stored.get("call") or {}, call_sid=call_sid), stored["fields"], "recovered")
+            logger.info("Recovered intake from an interrupted call=%s", call_sid)
+
+
+async def sweep_forever():
+    while True:
+        try:
+            await asyncio.to_thread(sweep_orphaned_intakes)
+        except Exception as exc:
+            logger.warning("Intake sweep failed (%s: %s)", type(exc).__name__, exc)
+        await asyncio.sleep(SWEEP_INTERVAL)
 
 
 # Arguments of report_suspicious_call: whatever the caller wouldn't say stays empty.
@@ -519,10 +625,19 @@ def make_tool_executor(context, voicemail=False, asked=None):
         if name == "record_call_intake":
             if context.get("intake_recorded") or context.get("screening_reported"):
                 return {"status": "already_recorded", "message": "This call's details were already sent to Samarth."}
-            if not any(args.values()):
+            complete = args.pop("stage") == "complete"
+            merged = merge_intake_draft(context, args)
+            await asyncio.to_thread(save_intake_draft, context, args)
+            if not any(merged.values()):
                 return {"status": "invalid", "message": "Nothing to record yet: ask who is calling and why first."}
+            if not complete:
+                return {"status": "draft_saved", "have": sorted(merged), "message": (
+                    "Saved as a draft; nothing has been sent to Samarth yet. If the caller hangs up, "
+                    "he gets what was saved. Keep going, and use stage complete once you're done.")}
             context["intake_recorded"] = True
-            intake_id, relayed = await asyncio.to_thread(record_intake, context, args)
+            if context.get("call_sid"):
+                await asyncio.to_thread(drafts.discard, context["call_sid"])
+            intake_id, relayed = await asyncio.to_thread(record_intake, context, merged)
             return {"status": "recorded", "intake_id": intake_id,
                     "relay": "queued" if relayed else "incomplete; delivery must be checked",
                     "message": "Saved and sent to Samarth. Carry on helping the caller."}
@@ -535,6 +650,9 @@ def make_tool_executor(context, voicemail=False, asked=None):
             context["screening_reported"] = True
             await lookup_done(context)
             verdict, report_id, relayed = await asyncio.to_thread(screening_report, context, args)
+            if context.get("call_sid"):
+                # The report carries everything; the intake draft mustn't be posted too.
+                await asyncio.to_thread(drafts.discard, context["call_sid"])
             return {"status": "reported", "report_id": report_id,
                     "relay": "queued" if relayed else "incomplete; delivery must be checked",
                     "risk": verdict["level"], "red_flags": verdict["red_flags"],
@@ -688,9 +806,9 @@ async def handle_stream(websocket, voicemail=False):
                     await finish_call(channel, asked, events, questions)
                 try:
                     await lookup_done(call)
-                    await asyncio.to_thread(report_screened_call_end, call)
+                    await asyncio.to_thread(finish_call_records, call)
                 except Exception as exc:
-                    logger.warning("Hang-up screening report failed (%s: %s)", type(exc).__name__, exc)
+                    logger.warning("Hang-up call records failed (%s: %s)", type(exc).__name__, exc)
         stage = "done"
     except WebSocketDisconnect:
         logger.info("Twilio disconnected stream=%s stage=%s after=%.1fs",

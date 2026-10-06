@@ -211,20 +211,29 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
         reset()
         mongo.save_call_intake = Mock(return_value="intake-1")
         mongo.save_screening_report = Mock(return_value="screen-1")
+        self.saved_screener = main.screener
+        main.screener = cs.CallScreener(memory, FakeLookup())
 
-    def call(self):
-        return {"channel": CHANNEL, "call_sid": "CA" + "3" * 32, "caller_number": "+14155550123",
+    async def asyncTearDown(self):
+        main.screener = self.saved_screener
+
+    def call(self, sid="CA" + "3" * 32):
+        return {"channel": "call:" + sid, "call_sid": sid, "caller_number": "+14155550123",
                 "screening": cs.screen_webhook({"From": "+14155550123", "FromCity": "SAN FRANCISCO",
                                                 "FromState": "CA"}, [OURS])}
 
-    async def test_intake_is_saved_and_sent_once(self):
+    @staticmethod
+    def answer(stage="in_progress", **given):
+        return dict({key: "" for key in main.INTAKE_FIELDS}, stage=stage, **given)
+
+    PRIYA = dict(caller_name="Priya Shah", organization="Stripe", role="Technical recruiter",
+                 reason="Scheduling a new grad SWE onsite, Payments team, Seattle",
+                 referral="His application on the careers site", urgency="Needs times by Friday")
+
+    async def test_complete_intake_is_saved_and_sent_once(self):
         call = self.call()
         execute = main.make_tool_executor(call)
-        args = {key: "" for key in main.INTAKE_FIELDS}
-        args.update(caller_name="Priya Shah", organization="Stripe", role="Technical recruiter",
-                    reason="Scheduling a new grad SWE onsite, Payments team, Seattle",
-                    referral="His application on the careers site", urgency="Needs times by Friday")
-        result = await execute("record_call_intake", "c1", args)
+        result = await execute("record_call_intake", "c1", self.answer("complete", **self.PRIYA))
         self.assertEqual((result["status"], result["relay"]), ("recorded", "queued"))
         posted = started_jobs("discord.send")[-1]["args"]["content"]
         for part in ("Incoming call from Priya Shah (Technical recruiter, Stripe)", "+14155550123",
@@ -232,35 +241,87 @@ class IntakeTests(unittest.IsolatedAsyncioTestCase):
                      "Urgency: Needs times by Friday"):
             self.assertIn(part, posted)
         self.assertNotIn("Email:", posted)
-        self.assertEqual(mongo.save_call_intake.call_args.args[1]["number"], "+14155550123")
-        again = await execute("record_call_intake", "c2", args)
-        self.assertEqual(again["status"], "already_recorded")
+        self.assertEqual(mongo.save_call_intake.call_args.args[1]["status"], "complete")
+        self.assertEqual((await execute("record_call_intake", "c2", self.answer("complete", **self.PRIYA)))["status"],
+                         "already_recorded")
+        main.finish_call_records(call)
+        self.assertEqual(len(started_jobs("discord.send")), 1)
 
-    async def test_empty_intake_is_refused_and_a_suspicious_report_still_goes_through(self):
+    async def test_drafts_build_up_without_sending_and_corrections_win(self):
         call = self.call()
         execute = main.make_tool_executor(call)
-        empty = await execute("record_call_intake", "c1", {key: "" for key in main.INTAKE_FIELDS})
+        first = await execute("record_call_intake", "c1", self.answer(caller_name="Priya", organization="Stripe"))
+        self.assertEqual((first["status"], first["have"]), ("draft_saved", ["caller_name", "organization"]))
+        await execute("record_call_intake", "c2", self.answer(caller_name="Priya Shah", reason="An onsite"))
+        self.assertEqual(started_jobs("discord.send"), [])
+        stored = main.drafts.take(call["call_sid"])
+        self.assertEqual(stored["fields"], {"caller_name": "Priya Shah", "organization": "Stripe", "reason": "An onsite"})
+        self.assertEqual(stored["call"]["number"], "+14155550123")
+
+    async def test_a_caller_who_hangs_up_mid_intake_still_reaches_samarth(self):
+        call = self.call()
+        execute = main.make_tool_executor(call)
+        await execute("record_call_intake", "c1", self.answer(caller_name="Dev Patel", organization="Acme"))
+        main.finish_call_records(call)
+        posted = started_jobs("discord.send")[-1]["args"]["content"]
+        self.assertIn("Call ended before the details were finished: Dev Patel (Acme)", posted)
+        self.assertIn("Not collected: reason, callback number", posted)
+        self.assertEqual(mongo.save_call_intake.call_args.args[1]["status"], "ended")
+        # Posted from the call's own memory too, and only once.
+        main.finish_call_records(call)
+        self.assertEqual(len(started_jobs("discord.send")), 1)
+        self.assertEqual(main.drafts.stale(0, now=10**12), [])
+
+    async def test_a_risky_unfinished_intake_carries_the_screening(self):
+        call = dict(self.call(), screening=cs.screen_webhook(
+            {"From": "+14155550123", "StirVerstat": "TN-Validation-Failed"}, [OURS]))
+        await main.make_tool_executor(call)("record_call_intake", "c1", self.answer(reason="Says he's from the IRS"))
+        main.finish_call_records(call)
+        jobs = started_jobs("discord.send")
+        self.assertEqual(len(jobs), 1)        # one note, not a second screening report
+        self.assertIn("Screening: MEDIUM risk. STIR/SHAKEN validation failed", jobs[0]["args"]["content"])
+
+    async def test_a_suspicious_report_replaces_the_intake(self):
+        call = self.call()
+        execute = main.make_tool_executor(call)
+        empty = await execute("record_call_intake", "c1", self.answer())
         self.assertEqual(empty["status"], "invalid")
-        filled = dict({key: "" for key in main.INTAKE_FIELDS}, reason="Says he's from the IRS")
-        await execute("record_call_intake", "c2", filled)
+        await execute("record_call_intake", "c2", self.answer(reason="Says he's from the IRS"))
         report = await execute("report_suspicious_call", "c3",
                                dict({key: "" for key in main.SCREENING_CLAIMS}, organization="IRS"))
         self.assertEqual(report["status"], "reported")
-        # After a suspicious report, no ordinary intake is sent as well.
-        execute2 = main.make_tool_executor(dict(self.call(), screening_reported=True))
-        self.assertEqual((await execute2("record_call_intake", "c4", filled))["status"], "already_recorded")
+        self.assertEqual((await execute("record_call_intake", "c4", self.answer("complete", reason="x")))["status"],
+                         "already_recorded")
+        main.finish_call_records(call)
+        self.assertEqual([j["args"]["content"].split(":")[0] for j in started_jobs("discord.send")],
+                         ["Suspicious call screened"])
+
+    def test_drafts_left_by_a_crash_are_recovered_once_and_live_calls_are_left_alone(self):
+        dead, live = "CA" + "4" * 32, "CA" + "5" * 32
+        for sid in (dead, live):
+            main.drafts.update(sid, {"caller_name": "Lee", "reason": "Interview follow-up"},
+                               main.draft_meta(self.call(sid)))
+        main.events.mark_live("call:" + live)
+        with patch("call_intake.time.time", return_value=10**12):
+            main.sweep_orphaned_intakes()
+            main.sweep_orphaned_intakes()
+        jobs = started_jobs("discord.send")
+        self.assertEqual(len(jobs), 1)
+        self.assertIn("Recovered notes from an interrupted call: Lee", jobs[0]["args"]["content"])
+        self.assertIn("+14155550123", jobs[0]["args"]["content"])
+        self.assertEqual(main.drafts.stale(0, now=10**13), [live])
 
     def test_incoming_calls_start_with_who_and_why(self):
         inbound = main.session_config(main.SETTINGS, {"script": "1"})
         outbound = main.session_config(main.SETTINGS, {"script": "2"})
+        backend = inbound["delegation"]["responses"]["instructions"]
         self.assertIn("ask who is calling and what the call is about", main.greeting({"script": "1"}))
         self.assertIn("Incoming call policy", inbound["instructions"])
-        self.assertIn("Incoming call intake", inbound["delegation"]["responses"]["instructions"])
-        self.assertIn("Cross-check", inbound["delegation"]["responses"]["instructions"])
+        for part in ("Incoming call intake", "Cross-check", 'stage "in_progress"', 'stage "complete"'):
+            self.assertIn(part, backend)
         self.assertNotIn("Incoming call policy", outbound["instructions"])
         self.assertNotIn("Incoming call intake", outbound["delegation"]["responses"]["instructions"])
-        voicemail = main.session_config(main.SETTINGS, {}, voicemail=True)
-        self.assertNotIn("Incoming call policy", voicemail["instructions"])
+        self.assertNotIn("Incoming call policy", main.session_config(main.SETTINGS, {}, voicemail=True)["instructions"])
         self.assertIn("record_call_intake", {t["name"] for t in main.TOOLS})
 
 

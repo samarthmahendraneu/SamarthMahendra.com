@@ -163,9 +163,13 @@ opportunity"), or don't match what they said earlier, ask a clarifying question.
 Don't ask for anything sensitive: no ID numbers, birth dates or account details.
 Stop once the purpose is clear; don't repeat questions already answered, and
 let a caller who prefers not to say something move on.
-Then save it once with record_call_intake, before or alongside any other action,
-and carry on helping. If the call turns out to be suspicious, use
-report_suspicious_call instead; never both.
+Save as you go: after every answer that adds something, call record_call_intake
+with stage "in_progress" and everything known so far (empty strings for the
+rest). It only saves a draft and returns at once, so callers who hang up early
+still leave their details; don't wait on it or mention it. Once the purpose and
+details are clear, call it with stage "complete" to send it to Samarth, then
+carry on helping. If the call turns out to be suspicious, use
+report_suspicious_call instead of completing the intake.
 """
 
 SCREENING_INSTRUCTIONS = """
@@ -254,8 +258,8 @@ TOOLS = [
         "timezone": "The caller's timezone, e.g. America/Chicago, or an empty string to use their number's",
         "reason": "What the call back is about, in a few words",
     }),
-    function("record_call_intake", "Save who an incoming caller is and why they called, and send it to "
-             "Samarth on Discord.", {
+    function("record_call_intake", "Save who an incoming caller is and why they called, as they answer; "
+             "send it to Samarth on Discord once complete.", {
         "caller_name": "Their full name, or an empty string",
         "organization": "Company or office they're calling from, or an empty string",
         "role": "Their role or title, or an empty string",
@@ -265,6 +269,7 @@ TOOLS = [
         "email": "Email they gave, or an empty string",
         "urgency": "Deadline or urgency they mentioned, or an empty string",
         "details": "Anything else worth knowing, including answers to follow-up questions",
+        "stage": "in_progress after each new answer (saves a draft only), or complete when done",
     }),
     function("lookup_caller_number", "Reverse-look up a phone number: line type, carrier, registered "
              "caller name, spam reputation and spoofing signals.", {

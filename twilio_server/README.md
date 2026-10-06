@@ -234,6 +234,23 @@ answers are saved with `record_call_intake` (MongoDB `calls_intake`) and posted
 to Discord with the caller's number, location and screening level. A suspicious
 call is reported with `report_suspicious_call` instead.
 
+Answers are saved as they come, not only at the end (`call_intake.py`):
+
+- After every answer that adds something, the backend calls `record_call_intake`
+  with `stage: in_progress`. That merges the answers into the call's draft, in
+  memory at once and in Redis (`intake:draft:<CallSid>`, two days), and sends
+  nothing. `stage: complete` sends the finished note.
+- **Caller hangs up mid-intake:** tool calls already running get up to 15 seconds
+  to finish, then the call's clean-up posts the draft, marked "Call ended before
+  the details were finished", with what wasn't collected and the screening if it
+  wasn't low risk. Only the answer being spoken at the moment of hanging up,
+  before the backend saved it, can be lost.
+- **The service dies or is redeployed mid-call:** every copy of the voice service
+  checks once a minute for drafts idle for two minutes whose call is no longer
+  live, and posts them as "Recovered notes from an interrupted call".
+- Each draft is posted once, by whichever of these claims it first; a call
+  reported as suspicious discards its draft.
+
 ## Spam and spoofing screening
 
 Every inbound call (to `/incoming-call` or `/voice-mail`) is screened in
