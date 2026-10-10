@@ -999,6 +999,32 @@ body[data-theme="dark"] .skill-logo[src$="openai.svg"] {
     filter: invert(1);
 }
 
+/* Phones: the strip kept its desktop size, 36px logos 116px apart, so a row
+   showed two and a half. Smaller marks, closer together; the loop stays
+   seamless because script.js measures its length from the layout. */
+@media (max-width: 768px) {
+    .marquee-multi-wrapper {
+        padding: 20px 0 22px;
+        gap: 16px;
+    }
+
+    .marquee-multi-track {
+        gap: 56px;
+    }
+
+    .mq-logo {
+        width: 24px;
+        height: 24px;
+    }
+
+    body[data-theme="dark"] .mq-logo {
+        width: 34px;
+        height: 34px;
+        padding: 6px;
+        border-radius: 10px;
+    }
+}
+
 .dr-worked {
     padding: 8px 20px 64px;
     text-align: center;
