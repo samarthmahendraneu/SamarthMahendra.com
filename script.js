@@ -704,20 +704,80 @@ document.addEventListener('DOMContentLoaded', function () {
 
         msgDiv.appendChild(contentDiv);
         chatbotMessages.appendChild(msgDiv);
+        if (sender === 'bot') revealWords(contentDiv);
+        // Still waiting on another reply: the thinking bubble stays last.
+        const thinking = document.getElementById('typing-indicator');
+        if (thinking) chatbotMessages.appendChild(thinking);
         chatbotMessages.scrollTop = chatbotMessages.scrollHeight;
     }
 
-    // Helper: Typing Indicator
+    // Helper: Luma's reply is written in a word at a time rather than
+    // appearing whole. Each word holds its place from the start (only its
+    // opacity animates), so nothing reflows and links stay links, and the
+    // whole reveal takes at most about a second and a half.
+    function revealWords(container) {
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+        const textNodes = [];
+        while (walker.nextNode()) textNodes.push(walker.currentNode);
+        const words = [];
+        textNodes.forEach(node => {
+            const pieces = document.createDocumentFragment();
+            node.textContent.split(/(\s+)/).forEach(part => {
+                if (!part) return;
+                if (/^\s+$/.test(part)) {
+                    pieces.appendChild(document.createTextNode(part));
+                    return;
+                }
+                const word = document.createElement('span');
+                word.className = 'reveal-word';
+                word.textContent = part;
+                pieces.appendChild(word);
+                words.push(word);
+            });
+            node.replaceWith(pieces);
+        });
+        const step = Math.min(28, 1500 / Math.max(words.length, 1));
+        words.forEach((word, i) => {
+            word.style.animationDelay = `${Math.round(i * step)}ms`;
+        });
+    }
+
+    // Helper: the "Luma is thinking" bubble, with dots that pulse while a
+    // reply is on its way. The server sends one finished reply and no
+    // progress, so the line beside them only says it's taking a while,
+    // never what it's doing. One bubble however many messages are waiting.
+    const THINKING_LINES = [
+        [4000, 'Still thinking'],
+        [10000, 'Working through it'],
+        [20000, 'This one is taking a moment'],
+    ];
+    let repliesAwaited = 0;
+    let thinkingTimers = [];
+
     function showTypingIndicator() {
+        repliesAwaited += 1;
+        if (document.getElementById('typing-indicator')) return;
         const indicator = document.createElement('div');
         indicator.id = 'typing-indicator';
-        indicator.classList.add('message', 'bot-message');
-        indicator.innerHTML = '<div class="message-content">Typing...</div>';
+        indicator.classList.add('message', 'bot-message', 'thinking-message');
+        indicator.setAttribute('role', 'status');
+        indicator.innerHTML = '<div class="message-content thinking">' +
+            '<span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>' +
+            '<span class="thinking-label">Thinking</span></div>';
+        const label = indicator.querySelector('.thinking-label');
+        thinkingTimers = THINKING_LINES.map(([after, text]) => setTimeout(() => {
+            label.textContent = text;
+        }, after));
         chatbotMessages.appendChild(indicator);
         chatbotMessages.scrollTop = chatbotMessages.scrollHeight;
     }
 
     function removeTypingIndicator() {
+        repliesAwaited = Math.max(0, repliesAwaited - 1);
+        if (repliesAwaited > 0) return;
+        thinkingTimers.forEach(clearTimeout);
+        thinkingTimers = [];
         const indicator = document.getElementById('typing-indicator');
         if (indicator) indicator.remove();
     }
