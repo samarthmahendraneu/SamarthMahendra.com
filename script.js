@@ -16,7 +16,35 @@ document.addEventListener('DOMContentLoaded', function () {
             el.hidden = !reached(el.dataset.showFrom);
         });
     }
-    applyDateGates();
+
+    // The next of those dates still to come, or null.
+    function nextDateGate(now = new Date()) {
+        const days = Array.from(document.querySelectorAll('[data-show-until], [data-show-from]'), el => {
+            const [y, m, d] = (el.dataset.showUntil || el.dataset.showFrom).split('-').map(Number);
+            return new Date(y, m - 1, d);
+        }).filter(day => day > now);
+        return days.length ? new Date(Math.min(...days)) : null;
+    }
+
+    // Checked on load, again the moment the next date begins, and whenever
+    // the tab comes back into view, so a page left open overnight switches
+    // too. A timer can't wait more than about 24 days and drifts while a
+    // laptop sleeps, so it never waits more than a day.
+    let dateGateTimer = null;
+    function watchDateGates() {
+        applyDateGates();
+        clearTimeout(dateGateTimer);
+        const next = nextDateGate();
+        if (next) {
+            const wait = Math.min(next - Date.now() + 1000, 24 * 60 * 60 * 1000);
+            dateGateTimer = setTimeout(watchDateGates, Math.max(wait, 1000));
+        }
+    }
+    watchDateGates();
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) watchDateGates();
+    });
+    window.addEventListener('pageshow', watchDateGates);
 
     // Keep the chat button off the content a visitor lands on. What sits
     // under its corner depends on screen size, zoom and browser chrome, so no

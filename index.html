@@ -167,7 +167,8 @@
                             <div class="hero-main-top">
                                 <span class="hero-location-tag">
                                     <span class="status-dot"></span>
-                                    <span>Boston, MA</span><span class="hero-location-role"> &middot; Research Engineer @ Northeastern</span>
+                                    <!-- The role swaps on the start date; see applyDateGates in script.js. -->
+                                    <span>Seattle, WA</span><span class="hero-location-role"> &middot; <span data-show-until="2026-10-12">Incoming SDE @ AWS</span><span data-show-from="2026-10-12" hidden>Software Development Engineer @ AWS</span></span>
                                 </span>
                                 <span class="hero-availability-note">Backend, full stack, systems</span>
                             </div>
@@ -257,10 +258,11 @@
                                     </svg>
                                 </div>
                                 <div class="hero-floating-chip hero-floating-chip--left">
-                                    <i class="fas fa-location-dot"></i> Boston, MA
+                                    <i class="fas fa-location-dot"></i> Seattle, WA
                                 </div>
                                 <div class="hero-status-chip">
-                                    <span class="status-dot"></span> Research Engineer @ Northeastern
+                                    <span class="status-dot"></span>
+                                    <span data-show-until="2026-10-12">Incoming SDE @ AWS</span><span data-show-from="2026-10-12" hidden>Software Development Engineer @ AWS</span>
                                 </div>
                             </div>
                         </div>
@@ -272,13 +274,8 @@
                     <div class="hero-journey-list">
                         <div class="journey-stop">
                             <span class="journey-year">2022</span>
-                            <span class="journey-event">Joined Draup and shipped backend systems for a customer-facing
-                                intelligence platform.</span>
-                        </div>
-                        <div class="journey-stop">
-                            <span class="journey-year">2023</span>
-                            <span class="journey-event">Led backend development across 100+ APIs, including migrations,
-                                bug fixes, and query-path improvements.</span>
+                            <span class="journey-event">Joined Draup and led backend development across 100+ APIs for a
+                                customer-facing intelligence platform.</span>
                         </div>
                         <div class="journey-stop">
                             <span class="journey-year">2024</span>
@@ -286,8 +283,15 @@
                                 systems projects from scratch.</span>
                         </div>
                         <div class="journey-stop">
+                            <span class="journey-year">2026</span>
+                            <span class="journey-event">Research Engineer at Northeastern, building secure and scalable
+                                server-side IoT infrastructure for NSF SPHERE.</span>
+                        </div>
+                        <div class="journey-stop">
                             <span class="journey-year">Now</span>
-                            <span class="journey-event">Working as a Research Engineer at Northeastern University, building secure and scalable server-side IoT infrastructure.</span>
+                            <span class="journey-event"><span data-show-until="2026-10-12">Joining AWS on October 12 as a
+                                Software Development Engineer</span><span data-show-from="2026-10-12" hidden>Software
+                                Development Engineer at AWS</span> on Identity and Access Management (IAM), in Seattle.</span>
                         </div>
                     </div>
                 </section>
@@ -476,7 +480,7 @@
 
                 <div class="about-editorial">
                     <article class="about-story-card" data-reveal>
-                        <span class="showcase-kicker">Boston, MA · backend, systems, full stack</span>
+                        <span class="showcase-kicker">Seattle, WA · backend, systems, full stack</span>
                         <h3 class="about-story-title" data-text-reveal>I like building software from the product surface all the way down
                             to the system behavior underneath.</h3>
                         <p>
@@ -790,9 +794,13 @@
                                     <span>Location</span>
                                     <strong>Seattle, WA</strong>
                                 </div>
-                                <div class="showcase-mini-card">
+                                <div class="showcase-mini-card" data-show-until="2026-10-12">
                                     <span>Start date</span>
                                     <strong>Oct 12, 2026</strong>
+                                </div>
+                                <div class="showcase-mini-card" data-show-from="2026-10-12" hidden>
+                                    <span>Status</span>
+                                    <strong>Current role</strong>
                                 </div>
                                 <div class="showcase-mini-card">
                                     <span>Type</span>
@@ -804,10 +812,10 @@
                     <article class="showcase-card showcase-card--cream" data-reveal>
                         <div class="showcase-copy">
                             <span class="showcase-logo"><img src="assets/logos/sphere.webp" alt="" width="36" height="36" loading="lazy"></span>
-                            <span class="showcase-kicker">May 2026 - Present</span>
+                            <span class="showcase-kicker">May 2026 - Oct 2026</span>
                             <h3 class="showcase-title">Research Engineer</h3>
                             <p class="showcase-org">Cyber Security and Privacy Institute · Northeastern University</p>
-                            <p class="showcase-description">Designing and scaling robust server-side IoT infrastructure (Testbed) under the NSF-funded SPHERE project, focusing on secure, high-performance networking protocols and resilient systems execution.</p>
+                            <p class="showcase-description">Designed and scaled robust server-side IoT infrastructure (Testbed) under the NSF-funded SPHERE project, focusing on secure, high-performance networking protocols and resilient systems execution.</p>
                             <div class="showcase-pill-list">
                                 <span>Computer Networking</span>
                                 <span>Server Side Programming</span>
@@ -821,7 +829,7 @@
                         </div>
                         <div class="showcase-side">
                             <div class="showcase-side-note">
-                                <span class="showcase-side-label">Current focus</span>
+                                <span class="showcase-side-label">Focus</span>
                                 <strong>Building secure, scalable, and reliable server-side systems for IoT testbeds.</strong>
                             </div>
                             <div class="showcase-side-grid">
@@ -1046,7 +1054,7 @@
                         <div class="dr-press-card"><p>JobHarvestor: distributed job ingestion and analytics</p><span>Project</span></div>
                         <div class="dr-press-card"><p>Automated performance debugging research</p><span>Khoury College</span></div>
                         <div class="dr-press-card"><p>ButterDB and lakehouse metadata pruning</p><span>Project</span></div>
-                        <div class="dr-press-card"><p>Incoming: AWS Identity and Access Management</p><span>AWS</span></div>
+                        <div class="dr-press-card"><p data-show-until="2026-10-12">Incoming: AWS Identity and Access Management</p><p data-show-from="2026-10-12" hidden>Software Development Engineer on AWS Identity and Access Management</p><span>AWS</span></div>
                         <div class="dr-press-card"><p>Rethinking metadata indexing in analytical data systems</p><span>Hashnode</span></div>
                         <div class="dr-press-card"><p>Real-time voice AI and chat orchestration</p><span>Project</span></div>
                         <div class="dr-press-card"><p>60x faster MRI wall-thickness mapping</p><span>Research</span></div>
@@ -1592,7 +1600,7 @@
                     <aside class="contact-side-column">
                         <div class="contact-detail-card">
                             <span class="hero-panel-label">Based in</span>
-                            <strong>Boston, MA, USA</strong>
+                            <strong>Seattle, WA, USA</strong>
                             <p>Open to full-time software engineering roles and technical conversations.</p>
                         </div>
                         <div class="contact-detail-card">
@@ -1808,8 +1816,8 @@
       "telephone": "+1-857-707-1671",
       "address": {
         "@type": "PostalAddress",
-        "addressLocality": "Boston",
-        "addressRegion": "MA",
+        "addressLocality": "Seattle",
+        "addressRegion": "WA",
         "addressCountry": "USA"
       }
     }

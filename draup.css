@@ -546,6 +546,13 @@ body[data-theme="dark"] .announcement-action {
 }
 
 
+/* Copy switched by date (script.js) stays hidden even where a component's
+   own display rule would otherwise beat the hidden attribute. */
+[data-show-until][hidden],
+[data-show-from][hidden] {
+    display: none !important;
+}
+
 /* "Incoming" in the accent colour until its start date passes. */
 .showcase-kicker-upcoming {
     color: var(--dr-terracotta);
