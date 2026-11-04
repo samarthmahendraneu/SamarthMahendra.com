@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-python -m pip install -r twilio_server/requirements.txt -r pythonserver/requirements.txt
+python -m pip install packaging -r twilio_server/requirements.txt -r pythonserver/requirements.txt
 
 # Pinned official Caddy binary; no system packages or root permissions needed.
 version=2.11.8
