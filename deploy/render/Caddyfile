@@ -1,0 +1,28 @@
+{
+    admin off
+    auto_https off
+}
+
+:{$PORT:10000} {
+    @voice path /incoming-call /voice-mail /media-stream /media-stream-voicemail /start-calls /call-status /callback-call /callback-status
+    handle @voice {
+        reverse_proxy 127.0.0.1:{$VOICE_INTERNAL_PORT:18002} {
+            header_up X-Forwarded-Proto https
+            flush_interval -1
+        }
+    }
+
+    handle /voice/health {
+        rewrite * /
+        reverse_proxy 127.0.0.1:{$VOICE_INTERNAL_PORT:18002} {
+            header_up X-Forwarded-Proto https
+        }
+    }
+
+    handle {
+        reverse_proxy 127.0.0.1:{$CHAT_INTERNAL_PORT:18001} {
+            header_up X-Forwarded-Proto https
+            flush_interval -1
+        }
+    }
+}
