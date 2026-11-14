@@ -185,8 +185,6 @@ screener = call_screening.CallScreener.from_env(contexts.redis, twilio_client, o
 drafts = IntakeDrafts(contexts.redis)
 # A caller ID showing one of these, or sharing their first six digits, is spoofed.
 OWN_NUMBERS = [TWILIO_FROM_NUMBER] + [n.strip() for n in os.getenv("SCREENING_OWN_NUMBERS", "").split(",") if n.strip()]
-# 1 sends Samarth a screening note for every inbound call, not just risky ones.
-SCREENING_REPORT_ALL = os.getenv("SCREENING_REPORT_ALL") == "1"
 SAMARTH_EMAIL = "samarth.mahendragowda@gmail.com"
 # Spoken to an answering machine on a scheduled call back.
 VOICEMAIL_VOICE = "Polly.Joanna-Neural"
@@ -243,12 +241,17 @@ def schedule_meeting(args, moment, channel=None):
 def queue_discord_message(content, channel=None):
     """Post to Samarth's Discord in the background; False if it can't be queued.
 
-    Only the enqueue is guarded. Building the message stays outside the try so
-    a bug there fails loudly instead of being reported as a broker problem. A
-    failed post is announced on `channel`, so the caller hears it didn't go.
+    Retry the broker hand-off once. Building the message stays outside the try
+    so a bug there fails loudly instead of being reported as a broker problem.
     """
-    return start_job("discord.send", {"content": content}, channel, announce="failure",
-                     label="passing the message on to Samarth on Discord") is not None
+    for attempt in range(2):
+        job_id = start_job("discord.send", {"content": content}, channel, announce="failure",
+                           label="passing the message on to Samarth on Discord")
+        if job_id is not None:
+            return True
+        if attempt == 0:
+            logger.warning("Retrying Discord message enqueue")
+    return False
 
 
 def relay_status(message_id, relayed):
@@ -428,7 +431,7 @@ def save_intake_draft(call, fields):
 
 def finish_call_records(call):
     """At hang-up: post what an incoming caller told us, even if Luma hadn't
-    finished; otherwise fall back to the screening report for a risky call."""
+    finished; otherwise post the screening report, regardless of risk."""
     stored = None
     if call.get("call_sid"):
         try:
@@ -437,14 +440,33 @@ def finish_call_records(call):
             logger.warning("Intake draft not claimed (%s: %s)", type(exc).__name__, exc)
     if call.get("screening_reported") or call.get("intake_recorded"):
         return
+    if call.get("intake_retry_text"):
+        relayed = queue_discord_message(call["intake_retry_text"])
+        if not relayed:
+            logger.error("Could not queue the saved call intake at hang-up call=%s", call.get("call_sid"))
+            return
+        call["intake_recorded"] = True
+        call.pop("intake_retry_text", None)
+        return
+    if call.get("screening_retry_text"):
+        retry_screening_report(call)
+        return
     fields = {**((stored or {}).get("fields") or {}), **(call.get("intake_draft") or {})}
     if fields:
         screening = call.get("screening")
         lookup = screener.lookup(screening["number"]) if (screening or {}).get("number") else None
         verdict = call_screening.assess(screening, lookup) if screening else None
-        call["intake_recorded"] = True
-        record_intake(dict(call, channel=None), fields, "ended", verdict)
-        logger.info("Posted unfinished intake at hang-up call=%s", call.get("call_sid"))
+        _intake_id, relayed = record_intake(dict(call, channel=None), fields, "ended", verdict)
+        if not relayed:
+            text = intake_text(call, fields, "ended", verdict)
+            relayed = queue_discord_message(text)
+            if not relayed:
+                call["intake_retry_text"] = text
+                logger.error("Could not queue unfinished call intake at hang-up call=%s",
+                             call.get("call_sid"))
+        if relayed:
+            call["intake_recorded"] = True
+            logger.info("Queued unfinished intake at hang-up call=%s", call.get("call_sid"))
         return
     report_screened_call_end(call)
 
@@ -513,19 +535,58 @@ def screening_report(call, claims=None, ended_early=False):
         logger.warning("Screening report not saved (%s: %s)", type(exc).__name__, exc)
         report_id = None
     relayed = queue_discord_message(text, None if ended_early else call.get("channel"))
+    if relayed:
+        call["screening_reported"] = True
+        call.pop("screening_retry_text", None)
+    else:
+        # Keep the rendered report so hang-up cleanup can retry delivery
+        # without inserting another MongoDB record or losing caller claims.
+        call["screening_retry_text"] = text
     return verdict, report_id, relayed
 
 
 def report_screened_call_end(call):
-    """At hang-up: if a risky call never got reported, report what the network told us."""
-    screening = call.get("screening")
-    if not screening or call.get("screening_reported"):
+    """At hang-up, always send one report for an inbound call not already reported."""
+    if call.get("screening_reported"):
         return
+    if not call.get("screening") and call.get("script") != "1":
+        # Outbound calls have their own status reporting and are not inbound screening.
+        return
+    pending = call.get("screening_retry_text")
+    if pending:
+        relayed = queue_discord_message(pending)
+        if relayed:
+            call["screening_reported"] = True
+            call.pop("screening_retry_text", None)
+            logger.info("Retried screening report at hang-up call=%s", call.get("call_sid"))
+        else:
+            logger.error("Could not queue screening report at hang-up call=%s", call.get("call_sid"))
+        return
+    screening = call.get("screening") or {}
     lookup = screener.lookup(screening["number"]) if screening.get("number") else None
     verdict = call_screening.assess(screening, lookup)
-    if verdict["level"] != "low" or SCREENING_REPORT_ALL:
-        screening_report(call, ended_early=True)
-        logger.info("Reported screened call at hang-up call=%s risk=%s", call.get("call_sid"), verdict["level"])
+    _, _, relayed = screening_report(call, ended_early=True)
+    if not relayed:
+        # The first queue attempt failed. Give a transient broker hiccup one
+        # more chance before closing the call's reporting path.
+        retry_screening_report(call)
+    else:
+        logger.info("Queued screening report at hang-up call=%s risk=%s",
+                    call.get("call_sid"), verdict["level"])
+
+
+def retry_screening_report(call):
+    """Retry the already-rendered report without inserting a duplicate record."""
+    pending = call.get("screening_retry_text")
+    if not pending:
+        return False
+    if not queue_discord_message(pending):
+        logger.error("Could not queue screening report at hang-up call=%s", call.get("call_sid"))
+        return False
+    call["screening_reported"] = True
+    call.pop("screening_retry_text", None)
+    logger.info("Retried screening report at hang-up call=%s", call.get("call_sid"))
+    return True
 
 
 # A caller needn't give their name, or a number for a voicemail, a call back
@@ -625,6 +686,15 @@ def make_tool_executor(context, voicemail=False, asked=None):
         if name == "record_call_intake":
             if context.get("intake_recorded") or context.get("screening_reported"):
                 return {"status": "already_recorded", "message": "This call's details were already sent to Samarth."}
+            if context.get("intake_retry_text"):
+                relayed = queue_discord_message(context["intake_retry_text"])
+                if relayed:
+                    context["intake_recorded"] = True
+                    context.pop("intake_retry_text", None)
+                return {"status": "recorded" if relayed else "incomplete",
+                        "relay": "queued" if relayed else "incomplete; delivery must be checked",
+                        "message": ("The saved details were sent to Samarth." if relayed else
+                                    "The saved details are still waiting for Discord delivery; they will be retried at hang-up.")}
             complete = args.pop("stage") == "complete"
             merged = merge_intake_draft(context, args)
             await asyncio.to_thread(save_intake_draft, context, args)
@@ -634,20 +704,32 @@ def make_tool_executor(context, voicemail=False, asked=None):
                 return {"status": "draft_saved", "have": sorted(merged), "message": (
                     "Saved as a draft; nothing has been sent to Samarth yet. If the caller hangs up, "
                     "he gets what was saved. Keep going, and use stage complete once you're done.")}
-            context["intake_recorded"] = True
             if context.get("call_sid"):
                 await asyncio.to_thread(drafts.discard, context["call_sid"])
             intake_id, relayed = await asyncio.to_thread(record_intake, context, merged)
+            if relayed:
+                context["intake_recorded"] = True
+            else:
+                context["intake_retry_text"] = intake_text(context, merged)
             return {"status": "recorded", "intake_id": intake_id,
                     "relay": "queued" if relayed else "incomplete; delivery must be checked",
-                    "message": "Saved and sent to Samarth. Carry on helping the caller."}
+                    "message": ("Saved and sent to Samarth. Carry on helping the caller." if relayed else
+                                "The details were saved, but Discord delivery is pending. They will be retried at hang-up.")}
         if name == "lookup_caller_number":
             await lookup_done(context)
             return await asyncio.to_thread(lookup_for_model, context, args["phone_number"])
         if name == "report_suspicious_call":
             if context.get("screening_reported"):
                 return {"status": "already_reported", "message": "This call was already reported to Samarth."}
-            context["screening_reported"] = True
+            if context.get("screening_retry_text"):
+                relayed = queue_discord_message(context["screening_retry_text"])
+                if relayed:
+                    context["screening_reported"] = True
+                    context.pop("screening_retry_text", None)
+                return {"status": "reported" if relayed else "incomplete",
+                        "relay": "queued" if relayed else "incomplete; delivery must be checked",
+                        "message": ("The screening report was sent to Samarth." if relayed else
+                                    "The screening report is still waiting for Discord delivery; it will be retried at hang-up.")}
             await lookup_done(context)
             verdict, report_id, relayed = await asyncio.to_thread(screening_report, context, args)
             if context.get("call_sid"):
@@ -656,8 +738,10 @@ def make_tool_executor(context, voicemail=False, asked=None):
             return {"status": "reported", "report_id": report_id,
                     "relay": "queued" if relayed else "incomplete; delivery must be checked",
                     "risk": verdict["level"], "red_flags": verdict["red_flags"],
-                    "message": ("Saved and passed to Samarth with the number's screening results. Tell the "
-                                "caller he will follow up through official channels; don't reveal the screening.")}
+                    "message": ("Report sent to Samarth with the number's screening results. Tell the caller "
+                                "he will follow up through official channels; don't reveal the screening."
+                                if relayed else "Report saved, but Discord delivery is pending and will be "
+                                "retried at hang-up. Don't tell the caller Samarth has received it yet.")}
         if name == "send_messages_to_samarth":
             return await asyncio.to_thread(relay_message_to_samarth, call_id, args, channel)
         if name == "save_reponse_from_caller":

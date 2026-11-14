@@ -242,9 +242,11 @@ Answers are saved as they come, not only at the end (`call_intake.py`):
   nothing. `stage: complete` sends the finished note.
 - **Caller hangs up mid-intake:** tool calls already running get up to 15 seconds
   to finish, then the call's clean-up posts the draft, marked "Call ended before
-  the details were finished", with what wasn't collected and the screening if it
-  wasn't low risk. Only the answer being spoken at the moment of hanging up,
-  before the backend saved it, can be lost.
+  the details were finished", with what wasn't collected and the screening when
+  available. If there is no saved intake or suspicious-call report, it posts a
+  screening summary even for a low-risk call or missing caller ID. Only the
+  answer being spoken at the moment of hanging up, before the backend saved it,
+  can be lost.
 - **The service dies or is redeployed mid-call:** every copy of the voice service
   checks once a minute for drafts idle for two minutes whose call is no longer
   live, and posts them as "Recovered notes from an interrupted call".
@@ -278,8 +280,9 @@ Every inbound call (to `/incoming-call` or `/voice-mail`) is screened in
    the caller claimed, red flags (gift cards, arrest threats, urgency…), the
    agency's publicly listed number to verify through when one is impersonated
    (IRS, SSA, USCIS, FBI, Medicare), and a search link for the number.
-5. **At hang-up**, a medium- or high-risk call that wasn't reported is reported
-   with what the network told us.
+5. **At hang-up**, every inbound call that doesn't already have an intake or
+   suspicious-call post gets a screening summary, including low-risk calls and
+   calls that ended before any details were collected.
 
 Genuine callers, recruiters included, aren't questioned because of a low or
 medium score alone.
@@ -291,7 +294,6 @@ Settings, all optional, on the voice service:
 | `SCREENING_LOOKUP` | `1`. `0` turns off the paid reverse lookup; the webhook checks still run |
 | `IPQS_API_KEY` | unset. An IPQualityScore key adds spam reputation (fraud score, spammer, recent abuse) |
 | `SCREENING_OWN_NUMBERS` | unset. Comma-separated numbers, besides `TWILIO_FROM_NUMBER`, a caller ID must not show |
-| `SCREENING_REPORT_ALL` | unset. `1` sends a screening note for every inbound call, not just risky ones |
 
 Twilio Lookup is billed per lookup (line type intelligence and caller name are
 priced separately); the cache keeps repeat callers to one lookup a day. For

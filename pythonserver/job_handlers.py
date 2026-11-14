@@ -45,17 +45,30 @@ def send_discord(args, env=os.environ, post=requests.post):
         json={"content": content, "allowed_mentions": {"parse": []}},
         headers={"Authorization": f"Bot {token}"}, timeout=10)
     url = f"{DISCORD_API}/channels/{channel}/messages"
-    response = post(url, **request)
-    if response.status_code == 429:
+    for attempt in range(3):
         try:
-            wait = float(response.json().get("retry_after", 1))
-        except ValueError:
-            wait = 1
-        time.sleep(min(wait, 5))
-        response = post(url, **request)
-    if response.status_code >= 300:
-        raise JobError(f"Discord refused the message (HTTP {response.status_code})")
-    return {"status": "sent", "message_id": response.json().get("id")}
+            response = post(url, **request)
+        except requests.RequestException as exc:
+            if attempt == 2:
+                raise JobError(f"Discord request failed ({type(exc).__name__})") from None
+            time.sleep(2 ** attempt)
+            continue
+        if response.status_code == 429 or response.status_code >= 500:
+            if attempt == 2:
+                break
+            if response.status_code == 429:
+                try:
+                    wait = float(response.json().get("retry_after", 1))
+                except (TypeError, ValueError):
+                    wait = 1
+                time.sleep(min(max(wait, 0), 30))
+            else:
+                time.sleep(2 ** attempt)
+            continue
+        if response.status_code >= 300:
+            raise JobError(f"Discord refused the message (HTTP {response.status_code})")
+        return {"status": "sent", "message_id": response.json().get("id")}
+    raise JobError(f"Discord refused the message (HTTP {response.status_code})")
 
 
 def send_email(args, env=os.environ, smtp=smtplib.SMTP):
@@ -134,7 +147,10 @@ def run(job_id, jobs, events, on_chat_news=None, notify_discord=None, handlers=N
     except Exception as exc:
         logger.exception("Job %s kind=%s crashed", job_id, record["kind"])
         record = jobs.fail(job_id, f"it hit an unexpected error ({type(exc).__name__})")
-    logger.info("Job %s kind=%s status=%s", job_id, record["kind"], record["status"])
+    if record["status"] == "failed":
+        logger.error("Job %s kind=%s status=failed error=%s", job_id, record["kind"], record.get("error"))
+    else:
+        logger.info("Job %s kind=%s status=done", job_id, record["kind"])
     announce(record, events, on_chat_news, notify_discord)
     return record
 

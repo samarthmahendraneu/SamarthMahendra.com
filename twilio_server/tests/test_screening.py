@@ -193,7 +193,42 @@ class AppScreeningTests(unittest.IsolatedAsyncioTestCase):
         main.screener = cs.CallScreener(memory, FakeLookup())
         main.report_screened_call_end(clean)
         main.report_screened_call_end({"call_sid": "CA7"})
-        self.assertEqual(started_jobs("discord.send"), [])
+        self.assertEqual(len(started_jobs("discord.send")), 1)
+        self.assertIn("LOW risk", started_jobs("discord.send")[0]["args"]["content"])
+
+    def test_an_inbound_call_without_screening_still_gets_a_hang_up_notice(self):
+        call = {"call_sid": "CA6", "script": "1"}
+        main.finish_call_records(call)
+        (job,) = started_jobs("discord.send")
+        self.assertIn("ended before details were collected", job["args"]["content"])
+        self.assertIn("From: withheld", job["args"]["content"])
+
+    async def test_failed_suspicious_report_enqueue_is_retried_at_hang_up(self):
+        call = {"script": "1", "channel": CHANNEL, "call_sid": "CA" + "2" * 32,
+                "screening": cs.screen_webhook({"From": "+16175550123"}, [OURS])}
+        execute = main.make_tool_executor(call)
+        with patch.object(main, "queue_discord_message", side_effect=[False, True]) as queue:
+            result = await execute("report_suspicious_call", "c-retry", dict(VerdictTests.SCAM))
+            self.assertEqual(result["relay"], "incomplete; delivery must be checked")
+            main.finish_call_records(call)
+        self.assertEqual(queue.call_count, 2)
+        self.assertEqual(queue.call_args_list[0].args[0], queue.call_args_list[1].args[0])
+        self.assertIn("CI-4471", queue.call_args_list[1].args[0])
+        self.assertTrue(call["screening_reported"])
+        self.assertEqual(mongo.save_screening_report.call_count, 1)
+
+    async def test_unfinished_intake_enqueue_is_retried_at_hang_up(self):
+        call = {"script": "1", "channel": CHANNEL, "call_sid": "CA" + "7" * 32,
+                "screening": cs.screen_webhook({"From": "+16175550123"}, [OURS])}
+        await main.make_tool_executor(call)("record_call_intake", "c-draft",
+                                           {key: "" for key in main.INTAKE_FIELDS} | {
+                                               "stage": "in_progress", "caller_name": "Lee"})
+        with patch.object(main, "queue_discord_message", side_effect=[False, True]) as queue:
+            main.finish_call_records(call)
+        self.assertEqual(queue.call_count, 2)
+        self.assertEqual(queue.call_args_list[0].args[0], queue.call_args_list[1].args[0])
+        self.assertIn("Call ended before the details were finished: Lee", queue.call_args_list[1].args[0])
+        self.assertTrue(call["intake_recorded"])
 
     def test_screening_reaches_the_model_and_the_tools_are_offered(self):
         names = {tool["name"] for tool in main.TOOLS}
