@@ -234,8 +234,39 @@
       }
     `;
 
-    const TRAIL_FS = `
-      precision highp float;
+    const PRECISION_HDR = `
+      #ifdef GL_FRAGMENT_PRECISION_HIGH
+        precision highp float;
+      #else
+        precision mediump float;
+      #endif
+    `;
+
+    const CAPSULE_GLSL = `
+      float capsuleDistSq(vec2 uv, vec2 a, vec2 b, float aspect) {
+        vec2 pa = vec2((uv.x - a.x) * aspect / 1.38, uv.y - a.y);
+        vec2 ba = vec2((b.x - a.x) * aspect / 1.38, b.y - a.y);
+        float denom = max(dot(ba, ba), 1e-6);
+        float h = clamp(dot(pa, ba) / denom, 0.0, 1.0);
+        vec2 d = pa - ba * h;
+        return dot(d, d);
+      }
+
+      float lockedMaskStamp(vec2 uv, float aspect, float isMob) {
+        float lr = isMob > 0.5 ? 0.095 : 0.092;
+        float lrSq = lr * lr;
+        vec2 gA = vec2(isMob > 0.5 ? 0.14 : 0.24, isMob > 0.5 ? 0.50 : 0.62);
+        vec2 gB = vec2(isMob > 0.5 ? 0.86 : 0.76, isMob > 0.5 ? 0.44 : 0.56);
+        float dg = capsuleDistSq(uv, gA, gB, aspect);
+        float cR = isMob > 0.5 ? 0.082 : 0.080;
+        vec2 cA = vec2(isMob > 0.5 ? 0.82 : 0.74, isMob > 0.5 ? 0.30 : 0.42);
+        vec2 cB = vec2(isMob > 0.5 ? 0.18 : 0.26, isMob > 0.5 ? 0.23 : 0.33);
+        float dc = capsuleDistSq(uv, cA, cB, aspect);
+        return max(exp(-dg / lrSq), exp(-dc / (cR * cR)));
+      }
+    `;
+
+    const TRAIL_FS = `${PRECISION_HDR}
       varying vec2 vUv;
 
       uniform sampler2D uPrev;
@@ -249,14 +280,7 @@
       uniform float uLocked;
       uniform float uIsMob;
 
-      float capsuleDistSq(vec2 uv, vec2 a, vec2 b, float aspect) {
-        vec2 pa = vec2((uv.x - a.x) * aspect / 1.38, uv.y - a.y);
-        vec2 ba = vec2((b.x - a.x) * aspect / 1.38, b.y - a.y);
-        float denom = max(dot(ba, ba), 1e-6);
-        float h = clamp(dot(pa, ba) / denom, 0.0, 1.0);
-        vec2 d = pa - ba * h;
-        return dot(d, d);
-      }
+      ${CAPSULE_GLSL}
 
       void main() {
         // Subtle curl advection so trails breathe & organically round into teardrops as they decay
@@ -276,17 +300,7 @@
         }
 
         if (uLocked > 0.5) {
-          float lr = uIsMob > 0.5 ? 0.095 : 0.092;
-          float lrSq = lr * lr;
-          vec2 gA = vec2(uIsMob > 0.5 ? 0.14 : 0.24, uIsMob > 0.5 ? 0.50 : 0.62);
-          vec2 gB = vec2(uIsMob > 0.5 ? 0.86 : 0.76, uIsMob > 0.5 ? 0.44 : 0.56);
-          float dg = capsuleDistSq(vUv, gA, gB, uAspect);
-          float cR = uIsMob > 0.5 ? 0.082 : 0.080;
-          vec2 cA = vec2(uIsMob > 0.5 ? 0.82 : 0.74, uIsMob > 0.5 ? 0.30 : 0.42);
-          vec2 cB = vec2(uIsMob > 0.5 ? 0.18 : 0.26, uIsMob > 0.5 ? 0.23 : 0.33);
-          float dc = capsuleDistSq(vUv, cA, cB, uAspect);
-          float sLock = max(exp(-dg / lrSq), exp(-dc / (cR * cR)));
-          stamp = max(stamp, sLock);
+          stamp = max(stamp, lockedMaskStamp(vUv, uAspect, uIsMob));
         }
 
         // Smooth metaball liquid union (max + additive blend)
@@ -296,9 +310,8 @@
       }
     `;
 
-    const COMPOSITE_FS = `
-      ${hasDerivatives ? '#extension GL_OES_standard_derivatives : enable' : ''}
-      precision highp float;
+    const EXT_LINE = hasDerivatives ? '#extension GL_OES_standard_derivatives : enable\n' : '';
+    const COMPOSITE_FS = `${EXT_LINE}${PRECISION_HDR}
       varying vec2 vUv;
 
       uniform sampler2D uTrail;
@@ -313,6 +326,16 @@
       uniform vec4 uPortRect;
       uniform vec4 uAuraRect;
       uniform float uPixelY;
+      uniform float uUseFallback;
+      uniform vec2 uPrevPos;
+      uniform vec2 uCurrPos;
+      uniform float uRadius;
+      uniform float uBrushStrength;
+      uniform float uAspect;
+      uniform float uLocked;
+      uniform float uIsMob;
+
+      ${CAPSULE_GLSL}
 
       float contourHit(float f, float lvl, float fw) {
         return 1.0 - smoothstep(0.0, fw * 1.25, abs(f - lvl));
@@ -353,6 +376,18 @@
 
         // 2. Organic Liquid Mask + Full-Width Aerodynamic Background Slipstream
         float d = texture2D(uTrail, vUv).r;
+        if (uUseFallback > 0.5) {
+          float fb = 0.0;
+          if (uBrushStrength > 0.001) {
+            float rSq = max(uRadius * uRadius * 1.6, 1e-5);
+            float d2 = capsuleDistSq(vUv, uPrevPos, uCurrPos, uAspect);
+            fb = exp(-d2 / rSq) * uBrushStrength;
+          }
+          if (uLocked > 0.5) {
+            fb = max(fb, lockedMaskStamp(vUv, uAspect, uIsMob));
+          }
+          d = fb;
+        }
         float edgeNoise = (
           sin(vUv.x * 16.0 + uTime * 1.1) * cos(vUv.y * 12.0 - uTime * 0.85)
           + 0.5 * sin(vUv.x * 29.0 - vUv.y * 23.0 + uTime * 1.6)
@@ -441,16 +476,20 @@
       const fbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-      gl.clearColor(0, 0, 0, 1);
-      gl.clear(gl.COLOR_BUFFER_BIT);
+      const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      if (complete) {
+        gl.clearColor(0, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      return { tex, fbo, w, h };
+      return { tex, fbo, w, h, complete };
     }
 
-    const TRAIL_W = 400;
-    const TRAIL_H = 250;
+    const TRAIL_W = 512;
+    const TRAIL_H = 256;
     let fboA = makeTrailFbo(TRAIL_W, TRAIL_H);
     let fboB = makeTrailFbo(TRAIL_W, TRAIL_H);
+    const useFboTrail = fboA.complete && fboB.complete;
 
     function createImageTex() {
       const tex = gl.createTexture();
@@ -516,7 +555,15 @@
       uMouseNorm: gl.getUniformLocation(compProg, 'uMouseNorm'),
       uPortRect: gl.getUniformLocation(compProg, 'uPortRect'),
       uAuraRect: gl.getUniformLocation(compProg, 'uAuraRect'),
-      uPixelY: gl.getUniformLocation(compProg, 'uPixelY')
+      uPixelY: gl.getUniformLocation(compProg, 'uPixelY'),
+      uUseFallback: gl.getUniformLocation(compProg, 'uUseFallback'),
+      uPrevPos: gl.getUniformLocation(compProg, 'uPrevPos'),
+      uCurrPos: gl.getUniformLocation(compProg, 'uCurrPos'),
+      uRadius: gl.getUniformLocation(compProg, 'uRadius'),
+      uBrushStrength: gl.getUniformLocation(compProg, 'uBrushStrength'),
+      uAspect: gl.getUniformLocation(compProg, 'uAspect'),
+      uLocked: gl.getUniformLocation(compProg, 'uLocked'),
+      uIsMob: gl.getUniformLocation(compProg, 'uIsMob')
     };
 
     let vw = window.innerWidth;
@@ -544,12 +591,11 @@
 
     // 'auto' | 'user' | 'locked'
     let mode = reducedMotion ? 'locked' : 'auto';
-    let heroLocked = false;
+    let heroLocked = reducedMotion;
     let lastUserMoveAt = 0;
+    let isTouchUser = false;
 
-    // Periodic idle autonomous sweep cycles matching landonorris.com (active 1.45s -> clean pause 2.05s)
-    const CYCLE_DUR = 3.5;
-    const SWEEP_DUR = 1.45;
+    // Periodic idle autonomous sweep cycles (tighter cadence & wider sweep on mobile)
     let cycleT = 0.0;
     let cycleIdx = 0;
 
@@ -592,6 +638,7 @@
         mode = reducedMotion ? 'locked' : 'auto';
         cycleT = 0;
       }
+      if (reducedMotion) render(performance.now());
       return heroLocked;
     };
 
@@ -609,7 +656,7 @@
       targetY = startP.y;
     };
 
-    function activateUserTarget(clientX, clientY) {
+    function activateUserTarget(clientX, clientY, fromTouch) {
       if (heroLocked) return;
       const rect = canvas.getBoundingClientRect();
       if (rect.bottom <= 0 || rect.top >= window.innerHeight) return;
@@ -619,6 +666,7 @@
       if (x < 0 || x > vw || y < 0 || y > vh) return;
 
       lastUserMoveAt = performance.now();
+      isTouchUser = !!fromTouch;
       targetPx = ((x / vw) - 0.5) * -14;
       targetPy = ((y / vh) - 0.5) * -8;
 
@@ -635,17 +683,51 @@
     }
 
     window.addEventListener('pointermove', (e) => {
-      activateUserTarget(e.clientX, e.clientY);
+      if (e.pointerType !== 'touch') {
+        activateUserTarget(e.clientX, e.clientY, false);
+      }
     }, { passive: true });
 
     canvas.addEventListener('pointerdown', (e) => {
-      activateUserTarget(e.clientX, e.clientY);
+      if (e.pointerType !== 'touch') {
+        activateUserTarget(e.clientX, e.clientY, false);
+      }
+    }, { passive: true });
+
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchDraggingHero = false;
+
+    canvas.addEventListener('touchstart', (e) => {
+      if (e.touches && e.touches.length > 0) {
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+        touchDraggingHero = false;
+      }
     }, { passive: true });
 
     canvas.addEventListener('touchmove', (e) => {
-      if (e.touches && e.touches.length > 0) {
-        activateUserTarget(e.touches[0].clientX, e.touches[0].clientY);
+      if (!e.touches || e.touches.length === 0) return;
+      const tx = e.touches[0].clientX;
+      const ty = e.touches[0].clientY;
+      if (!touchDraggingHero) {
+        const dx = tx - touchStartX;
+        const dy = ty - touchStartY;
+        if (Math.hypot(dx, dy) > 10 && Math.abs(dx) >= Math.abs(dy) * 0.75) {
+          touchDraggingHero = true;
+        }
       }
+      if (touchDraggingHero) {
+        activateUserTarget(tx, ty, true);
+      }
+    }, { passive: true });
+
+    canvas.addEventListener('touchend', () => {
+      if (touchDraggingHero) {
+        lastUserMoveAt = performance.now();
+        isTouchUser = true;
+      }
+      touchDraggingHero = false;
     }, { passive: true });
 
     canvas.addEventListener('pointerleave', () => {
@@ -665,12 +747,16 @@
       const rect = canvas.getBoundingClientRect();
       const onScreen = rect.bottom > 0 && rect.top < window.innerHeight;
       const isMob = vw < 768;
+      const cycleDur = isMob ? 2.6 : 3.5;
+      const sweepDur = isMob ? 1.55 : 1.45;
+      const idleTimeoutMs = isTouchUser ? 1100 : 2800;
 
       let brushStrength = 0.0;
 
       if (onScreen && !reducedMotion) {
-        if (mode === 'user' && !heroLocked && wallNow - lastUserMoveAt > 2800) {
+        if (mode === 'user' && !heroLocked && wallNow - lastUserMoveAt > idleTimeoutMs) {
           mode = 'auto';
+          isTouchUser = false;
           cycleIdx = (cycleIdx + 1) % 3;
           cycleT = 0.0;
           const restartP = getChoreoPos(cycleIdx, 0);
@@ -685,7 +771,7 @@
         if (mode === 'auto' && sp <= 0.08) {
           const prevCycleT = cycleT;
           cycleT += dt;
-          if (cycleT >= CYCLE_DUR) {
+          if (cycleT >= cycleDur) {
             cycleT = 0.0;
             cycleIdx = (cycleIdx + 1) % 3;
             const np = getChoreoPos(cycleIdx, 0);
@@ -703,8 +789,8 @@
             prevHeadY = np.y;
           }
 
-          if (cycleT <= SWEEP_DUR) {
-            const u = Math.min(1.0, cycleT / SWEEP_DUR);
+          if (cycleT <= sweepDur) {
+            const u = Math.min(1.0, cycleT / sweepDur);
             const choreoP = getChoreoPos(cycleIdx, u);
             targetX = choreoP.x;
             targetY = choreoP.y;
@@ -718,7 +804,7 @@
             headY += (targetY - headY) * ease;
 
             brushStrength = 0.65 + 0.35 * Math.sin(u * Math.PI);
-            const targetR = isMob ? 64 : 88;
+            const targetR = isMob ? 76 : 88;
             brushRadiusPx += (targetR - brushRadiusPx) * (1 - Math.exp(-10 * dt));
           }
         } else if (mode === 'user' && sp <= 0.08) {
@@ -746,33 +832,45 @@
         smoothPx += (targetPx - smoothPx) * pEase;
         smoothPy += (targetPy - smoothPy) * pEase;
 
+        const aspectVal = vw / Math.max(vh, 1);
+        const prevPosX = prevHeadX / vw;
+        const prevPosY = 1.0 - prevHeadY / vh;
+        const currPosX = headX / vw;
+        const currPosY = 1.0 - headY / vh;
+        const radiusUv = brushRadiusPx / Math.max(vh, 1);
+        const effBrush = sp <= 0.08 ? brushStrength : 0.0;
+        const lockedFlag = heroLocked ? 1.0 : 0.0;
+        const mobFlag = isMob ? 1.0 : 0.0;
+
         // Bind fullscreen quad once for both GPU passes
         gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
 
-        // PASS 1: Ping-pong Trail Simulation FBO
-        gl.bindFramebuffer(gl.FRAMEBUFFER, fboB.fbo);
-        gl.viewport(0, 0, TRAIL_W, TRAIL_H);
-        gl.useProgram(trailProg);
-        gl.enableVertexAttribArray(tLoc.aPos);
-        gl.vertexAttribPointer(tLoc.aPos, 2, gl.FLOAT, false, 0, 0);
+        // PASS 1: Ping-pong Trail Simulation FBO (skip only if mobile FBO failed completeness)
+        if (useFboTrail) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, fboB.fbo);
+          gl.viewport(0, 0, TRAIL_W, TRAIL_H);
+          gl.useProgram(trailProg);
+          gl.enableVertexAttribArray(tLoc.aPos);
+          gl.vertexAttribPointer(tLoc.aPos, 2, gl.FLOAT, false, 0, 0);
 
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, fboA.tex);
-        gl.uniform1i(tLoc.uPrev, 0);
-        gl.uniform1f(tLoc.uDt, dt);
-        gl.uniform1f(tLoc.uTime, time);
-        gl.uniform1f(tLoc.uAspect, vw / Math.max(vh, 1));
-        gl.uniform2f(tLoc.uPrevPos, prevHeadX / vw, 1.0 - prevHeadY / vh);
-        gl.uniform2f(tLoc.uCurrPos, headX / vw, 1.0 - headY / vh);
-        gl.uniform1f(tLoc.uRadius, brushRadiusPx / Math.max(vh, 1));
-        gl.uniform1f(tLoc.uBrushStrength, sp <= 0.08 ? brushStrength : 0.0);
-        gl.uniform1f(tLoc.uLocked, heroLocked ? 1.0 : 0.0);
-        gl.uniform1f(tLoc.uIsMob, isMob ? 1.0 : 0.0);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, fboA.tex);
+          gl.uniform1i(tLoc.uPrev, 0);
+          gl.uniform1f(tLoc.uDt, dt);
+          gl.uniform1f(tLoc.uTime, time);
+          gl.uniform1f(tLoc.uAspect, aspectVal);
+          gl.uniform2f(tLoc.uPrevPos, prevPosX, prevPosY);
+          gl.uniform2f(tLoc.uCurrPos, currPosX, currPosY);
+          gl.uniform1f(tLoc.uRadius, radiusUv);
+          gl.uniform1f(tLoc.uBrushStrength, effBrush);
+          gl.uniform1f(tLoc.uLocked, lockedFlag);
+          gl.uniform1f(tLoc.uIsMob, mobFlag);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-        const tmp = fboA;
-        fboA = fboB;
-        fboB = tmp;
+          const tmp = fboA;
+          fboA = fboB;
+          fboB = tmp;
+        }
 
         // PASS 2: Full-Viewport Composite to Screen
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -818,6 +916,14 @@
         gl.uniform4f(cLoc.uPortRect, portLeft, portBottom, portW, portH);
         gl.uniform4f(cLoc.uAuraRect, auraLeft, auraBottom, auraW, auraH);
         gl.uniform1f(cLoc.uPixelY, 1.0 / Math.max(canvas.height, 1));
+        gl.uniform1f(cLoc.uUseFallback, useFboTrail ? 0.0 : 1.0);
+        gl.uniform2f(cLoc.uPrevPos, prevPosX, prevPosY);
+        gl.uniform2f(cLoc.uCurrPos, currPosX, currPosY);
+        gl.uniform1f(cLoc.uRadius, radiusUv);
+        gl.uniform1f(cLoc.uBrushStrength, effBrush);
+        gl.uniform1f(cLoc.uAspect, aspectVal);
+        gl.uniform1f(cLoc.uLocked, lockedFlag);
+        gl.uniform1f(cLoc.uIsMob, mobFlag);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
 
