@@ -6,6 +6,7 @@
   'use strict';
 
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const isTouchMobile = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 992;
   const SERVER_URL = 'https://samarthmahendra-github-io.onrender.com';
 
   /* ------------------------------------------------------------------------
@@ -25,12 +26,12 @@
   }
 
   /* ------------------------------------------------------------------------
-     2. Lenis Smooth Scroll + GSAP ScrollTrigger Sync
+     2. Lenis Smooth Scroll (Desktop Only) + Native Mobile Momentum Scroll
      ------------------------------------------------------------------------ */
   let lenis = null;
 
   function initSmoothScroll() {
-    if (reducedMotion || typeof window.Lenis === 'undefined') return;
+    if (reducedMotion || isTouchMobile || typeof window.Lenis === 'undefined') return;
     lenis = new window.Lenis({
       lerp: 0.09,
       smoothWheel: true,
@@ -170,8 +171,17 @@
       }
     }
 
-    window.addEventListener('scroll', syncNavTheme, { passive: true });
-    if (lenis) lenis.on('scroll', syncNavTheme);
+    let navRaf = 0;
+    function scheduleNavSync() {
+      if (navRaf) return;
+      navRaf = requestAnimationFrame(() => {
+        navRaf = 0;
+        syncNavTheme();
+      });
+    }
+
+    window.addEventListener('scroll', scheduleNavSync, { passive: true });
+    if (lenis) lenis.on('scroll', scheduleNavSync);
     syncNavTheme();
 
     function setMenuOpen(open) {
@@ -379,13 +389,15 @@
   }
 
   /* ------------------------------------------------------------------------
-     5. Signature Per-Line Scroll-Scrubbed Block-Wipe Text Reveals (.block-reveal)
+     5. Signature Per-Line Block-Wipe Text Reveals (.block-reveal)
      ------------------------------------------------------------------------ */
   function initBlockReveals() {
     if (reducedMotion || typeof window.gsap === 'undefined' || typeof window.ScrollTrigger === 'undefined') return;
 
     const blocks = document.querySelectorAll('.block-reveal');
-    blocks.forEach((block) => {
+    const mm = window.gsap.matchMedia();
+
+    const buildBlockTimeline = (block, triggerCfg) => {
       const lines = block.querySelectorAll('.reveal-line');
       if (!lines.length) return;
 
@@ -395,15 +407,7 @@
       window.gsap.set(texts, { opacity: 0 });
       window.gsap.set(wipes, { scaleX: 0, transformOrigin: 'left center' });
 
-      const tl = window.gsap.timeline({
-        scrollTrigger: {
-          trigger: block,
-          start: 'top 92%',
-          end: 'top 42%',
-          scrub: 0.35
-        }
-      });
-
+      const tl = window.gsap.timeline({ scrollTrigger: triggerCfg });
       lines.forEach((line, i) => {
         const text = line.querySelector('.reveal-text');
         const wipe = line.querySelector('.reveal-wipe');
@@ -411,16 +415,37 @@
         const offset = i * 0.14;
         tl.to(wipe, {
           scaleX: 1,
-          duration: 0.36,
+          duration: 0.32,
           ease: 'power2.inOut'
         }, offset)
-          .set(text, { opacity: 1 }, offset + 0.32)
-          .set(wipe, { transformOrigin: 'right center' }, offset + 0.34)
+          .set(text, { opacity: 1 }, offset + 0.28)
+          .set(wipe, { transformOrigin: 'right center' }, offset + 0.30)
           .to(wipe, {
             scaleX: 0,
-            duration: 0.42,
+            duration: 0.36,
             ease: 'power2.out'
-          }, offset + 0.34);
+          }, offset + 0.30);
+      });
+    };
+
+    mm.add('(min-width: 992px)', () => {
+      blocks.forEach((block) => {
+        buildBlockTimeline(block, {
+          trigger: block,
+          start: 'top 92%',
+          end: 'top 42%',
+          scrub: 0.35
+        });
+      });
+    });
+
+    mm.add('(max-width: 991px)', () => {
+      blocks.forEach((block) => {
+        buildBlockTimeline(block, {
+          trigger: block,
+          start: 'top 92%',
+          once: true
+        });
       });
     });
   }
@@ -569,31 +594,34 @@
   }
 
   /* ------------------------------------------------------------------------
-     8. Luma AI Spotlight Parallax Collage
+     8. Luma AI Spotlight Parallax Collage (Desktop Only)
      ------------------------------------------------------------------------ */
   function initSpotlightParallax() {
     const spotlight = document.querySelector('.s-spotlight');
     if (!spotlight || reducedMotion || typeof window.gsap === 'undefined' || typeof window.ScrollTrigger === 'undefined') return;
 
-    const items = [
-      { el: spotlight.querySelector('.collage-main'), y: -28 },
-      { el: spotlight.querySelector('.collage-gold-card'), y: -62 },
-      { el: spotlight.querySelector('.collage-float-left'), y: 45 },
-      { el: spotlight.querySelector('.collage-float-center'), y: -42 },
-      { el: spotlight.querySelector('.collage-sticker'), y: -74 }
-    ];
+    const mm = window.gsap.matchMedia();
+    mm.add('(min-width: 992px)', () => {
+      const items = [
+        { el: spotlight.querySelector('.collage-main'), y: -28 },
+        { el: spotlight.querySelector('.collage-gold-card'), y: -62 },
+        { el: spotlight.querySelector('.collage-float-left'), y: 45 },
+        { el: spotlight.querySelector('.collage-float-center'), y: -42 },
+        { el: spotlight.querySelector('.collage-sticker'), y: -74 }
+      ];
 
-    items.forEach((item) => {
-      if (!item.el) return;
-      window.gsap.to(item.el, {
-        y: item.y,
-        ease: 'none',
-        scrollTrigger: {
-          trigger: spotlight,
-          start: 'top bottom',
-          end: 'bottom top',
-          scrub: 0.7
-        }
+      items.forEach((item) => {
+        if (!item.el) return;
+        window.gsap.to(item.el, {
+          y: item.y,
+          ease: 'none',
+          scrollTrigger: {
+            trigger: spotlight,
+            start: 'top bottom',
+            end: 'bottom top',
+            scrub: 0.7
+          }
+        });
       });
     });
   }
@@ -606,20 +634,23 @@
     if (marqueeSection && typeof window.gsap !== 'undefined' && typeof window.ScrollTrigger !== 'undefined') {
       const splashWrap = marqueeSection.querySelector('.marquee-splash-wrap');
       if (splashWrap) {
-        window.gsap.fromTo(
-          splashWrap,
-          { clipPath: 'inset(0 100% 0 0)' },
-          {
-            clipPath: 'inset(0 0% 0 0)',
-            ease: 'power2.out',
-            scrollTrigger: {
-              trigger: marqueeSection,
-              start: 'top 85%',
-              end: 'center 42%',
-              scrub: 0.6
+        const mmSplash = window.gsap.matchMedia();
+        mmSplash.add('(min-width: 992px)', () => {
+          window.gsap.fromTo(
+            splashWrap,
+            { clipPath: 'inset(0 100% 0 0)' },
+            {
+              clipPath: 'inset(0 0% 0 0)',
+              ease: 'power2.out',
+              scrollTrigger: {
+                trigger: marqueeSection,
+                start: 'top 85%',
+                end: 'center 42%',
+                scrub: 0.6
+              }
             }
-          }
-        );
+          );
+        });
       }
     }
 
@@ -643,14 +674,17 @@
       });
 
       if (typeof window.ScrollTrigger !== 'undefined') {
-        window.ScrollTrigger.create({
-          trigger: track,
-          start: 'top bottom',
-          end: 'bottom top',
-          onUpdate: (self) => {
-            const vel = Math.min(3.5, Math.abs(self.getVelocity()) / 450);
-            tween.timeScale(1 + vel);
-          }
+        const mmVel = window.gsap.matchMedia();
+        mmVel.add('(min-width: 992px)', () => {
+          window.ScrollTrigger.create({
+            trigger: track,
+            start: 'top bottom',
+            end: 'bottom top',
+            onUpdate: (self) => {
+              const vel = Math.min(3.5, Math.abs(self.getVelocity()) / 450);
+              tween.timeScale(1 + vel);
+            }
+          });
         });
       }
     });
@@ -708,25 +742,24 @@
 
     if (!reducedMotion && typeof window.gsap !== 'undefined' && typeof window.ScrollTrigger !== 'undefined') {
       const oval = section.querySelector('.writing-oval-wrap');
-      if (oval) {
-        window.gsap.fromTo(
-          oval,
-          { clipPath: 'ellipse(54% 58% at 50% 28%)' },
-          {
-            clipPath: 'ellipse(74% 72% at 50% 24%)',
-            ease: 'none',
-            scrollTrigger: {
-              trigger: section,
-              start: 'top 80%',
-              end: 'top 25%',
-              scrub: 0.7
-            }
-          }
-        );
-      }
-
       const mm = window.gsap.matchMedia();
       mm.add('(min-width: 992px)', () => {
+        if (oval) {
+          window.gsap.fromTo(
+            oval,
+            { clipPath: 'ellipse(54% 58% at 50% 28%)' },
+            {
+              clipPath: 'ellipse(74% 72% at 50% 24%)',
+              ease: 'none',
+              scrollTrigger: {
+                trigger: section,
+                start: 'top 80%',
+                end: 'top 25%',
+                scrub: 0.7
+              }
+            }
+          );
+        }
         currentFan = 0.08;
         layoutFan(currentFan, -1);
         const proxy = { f: 0.08 };

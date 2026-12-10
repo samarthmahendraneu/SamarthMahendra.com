@@ -134,6 +134,7 @@
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const isMobTopo = window.innerWidth < 992 || window.matchMedia('(pointer: coarse)').matches;
     let width = 0;
     let height = 0;
     let cols = 40;
@@ -144,35 +145,48 @@
     let smoothMy = 0.5;
     let time = 0;
     let lastNow = performance.now();
+    let lastDrawAt = 0;
     const levels = [-1.15, -0.72, -0.28, 0.16, 0.6, 1.04];
 
     function resize() {
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const dpr = isMobTopo ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
       width = window.innerWidth;
       height = window.innerHeight;
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      cols = Math.max(26, Math.round(width / 42));
-      rows = Math.max(16, Math.round(height / 42));
+      cols = isMobTopo ? Math.max(16, Math.round(width / 64)) : Math.max(26, Math.round(width / 42));
+      rows = isMobTopo ? Math.max(14, Math.round(height / 64)) : Math.max(16, Math.round(height / 42));
       field = new Float32Array((cols + 1) * (rows + 1));
     }
 
     resize();
     window.addEventListener('resize', resize);
 
-    function render(now) {
-      const dt = Math.min(0.05, Math.max(0.001, ((now || performance.now()) - lastNow) / 1000));
-      lastNow = now || performance.now();
+    const resetTopoClock = () => {
+      if (document.visibilityState === 'visible') lastNow = performance.now();
+    };
+    document.addEventListener('visibilitychange', resetTopoClock);
+    window.addEventListener('pageshow', () => { lastNow = performance.now(); });
+
+    function render() {
+      const wallNow = performance.now();
+      const dt = Math.min(0.05, Math.max(0.004, (wallNow - lastNow) / 1000));
+      lastNow = wallNow;
 
       const heroCoversScreen = window.scrollY < window.innerHeight * 0.72;
-      if (!heroCoversScreen) {
+      const minIntervalMs = isMobTopo ? 66 : 16;
+
+      if (document.visibilityState === 'visible' && !heroCoversScreen && wallNow - lastDrawAt >= minIntervalMs) {
+        const frameDt = lastDrawAt > 0 ? Math.min(0.15, (wallNow - lastDrawAt) / 1000) : dt;
+        lastDrawAt = wallNow;
+
         const targetDark = document.documentElement.dataset.topoTheme === 'dark' ? 1 : 0;
-        const themeEase = 1 - Math.exp(-5.0 * dt);
+        const themeEase = 1 - Math.exp(-5.0 * frameDt);
         currentDarkFactor += (targetDark - currentDarkFactor) * themeEase;
 
         if (pointer.active) {
-          const pEase = 1 - Math.exp(-5.0 * dt);
+          const pEase = 1 - Math.exp(-5.0 * frameDt);
           smoothMx += (pointer.x / Math.max(width, 1) - smoothMx) * pEase;
           smoothMy += (pointer.y / Math.max(height, 1) - smoothMy) * pEase;
         }
@@ -194,7 +208,7 @@
       }
     }
 
-    render(performance.now());
+    requestAnimationFrame(render);
   }
 
   /* ------------------------------------------------------------------------
@@ -452,24 +466,163 @@
   }
 
   /* ------------------------------------------------------------------------
-     2A. iOS WebKit & Universal Fallback 2D Liquid-Ribbon Renderer
+     2A. Hardware ctx.clip() Zero-Offscreen-Blit 2D Liquid-Ribbon Renderer
      ------------------------------------------------------------------------ */
+  function addCapsuleSubpath(ctx, x1, y1, x2, y2, radius) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-3) {
+      ctx.moveTo(x1 + radius, y1);
+      ctx.arc(x1, y1, radius, 0, Math.PI * 2);
+      return;
+    }
+    const theta = Math.atan2(dy, dx);
+    ctx.arc(x1, y1, radius, theta + Math.PI * 0.5, theta - Math.PI * 0.5, false);
+    ctx.arc(x2, y2, radius, theta - Math.PI * 0.5, theta + Math.PI * 0.5, false);
+    ctx.closePath();
+  }
+
+  function traceRibbonPath(ctx, pts, expandPx, time, heroLocked, isMob, vw, vh) {
+    ctx.beginPath();
+
+    const n = pts.length;
+    if (n === 1) {
+      const k0 = pts[0].age / pts[0].life;
+      const r0 = Math.max(4, pts[0].r * Math.pow(Math.max(0, 1 - k0), 0.72) * pts[0].str + expandPx);
+      ctx.arc(pts[0].x, pts[0].y, r0, 0, Math.PI * 2);
+    } else if (n >= 2) {
+      const left = new Array(n);
+      const right = new Array(n);
+      let headR = 4;
+      let tailR = 4;
+      let headAngle = 0;
+      let tailAngle = 0;
+
+      for (let i = 0; i < n; i++) {
+        const pt = pts[i];
+        const prev = pts[Math.max(0, i - 1)];
+        const next = pts[Math.min(n - 1, i + 1)];
+        let tx = next.x - prev.x;
+        let ty = next.y - prev.y;
+        const tLen = Math.hypot(tx, ty) || 1;
+        tx /= tLen;
+        ty /= tLen;
+        const nx = -ty;
+        const ny = tx;
+
+        const k = pt.age / pt.life;
+        const env = Math.pow(Math.max(0, 1 - k), 0.72) * pt.str;
+        const wobble = 1 + 0.075 * Math.sin(time * 2.4 + i * 0.55);
+        const rad = Math.max(3, (pt.r * env + expandPx) * wobble);
+
+        if (i === 0) {
+          tailR = rad;
+          tailAngle = Math.atan2(ty, tx);
+        }
+        if (i === n - 1) {
+          headR = rad;
+          headAngle = Math.atan2(ty, tx);
+        }
+        left[i] = { x: pt.x + nx * rad, y: pt.y + ny * rad };
+        right[i] = { x: pt.x - nx * rad, y: pt.y - ny * rad };
+      }
+
+      ctx.moveTo(left[0].x, left[0].y);
+      for (let i = 1; i < n - 1; i++) {
+        const mx = (left[i].x + left[i + 1].x) * 0.5;
+        const my = (left[i].y + left[i + 1].y) * 0.5;
+        ctx.quadraticCurveTo(left[i].x, left[i].y, mx, my);
+      }
+      ctx.lineTo(left[n - 1].x, left[n - 1].y);
+      ctx.arc(pts[n - 1].x, pts[n - 1].y, headR, headAngle + Math.PI * 0.5, headAngle - Math.PI * 0.5, true);
+
+      for (let i = n - 2; i >= 1; i--) {
+        const mx = (right[i].x + right[i - 1].x) * 0.5;
+        const my = (right[i].y + right[i - 1].y) * 0.5;
+        ctx.quadraticCurveTo(right[i].x, right[i].y, mx, my);
+      }
+      ctx.lineTo(right[0].x, right[0].y);
+      ctx.arc(pts[0].x, pts[0].y, tailR, tailAngle - Math.PI * 0.5, tailAngle + Math.PI * 0.5, true);
+      ctx.closePath();
+    }
+
+    if (heroLocked) {
+      const gR = Math.max(8, (isMob ? 0.095 : 0.092) * vh * 0.96 + expandPx);
+      const cR = Math.max(8, (isMob ? 0.082 : 0.080) * vh * 0.96 + expandPx);
+      addCapsuleSubpath(
+        ctx,
+        vw * (isMob ? 0.14 : 0.24),
+        vh * (1 - (isMob ? 0.50 : 0.62)),
+        vw * (isMob ? 0.86 : 0.76),
+        vh * (1 - (isMob ? 0.44 : 0.56)),
+        gR
+      );
+      addCapsuleSubpath(
+        ctx,
+        vw * (isMob ? 0.82 : 0.74),
+        vh * (1 - (isMob ? 0.30 : 0.42)),
+        vw * (isMob ? 0.18 : 0.26),
+        vh * (1 - (isMob ? 0.23 : 0.33)),
+        cR
+      );
+    }
+  }
+
   function initHero2DRenderer(canvas) {
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
-    const maskCanvas = document.createElement('canvas');
-    const mctx = maskCanvas.getContext('2d');
-    if (!mctx) return;
+    const bgCache = document.createElement('canvas');
+    const bctx = bgCache.getContext('2d', { alpha: false });
+    const baseCache = document.createElement('canvas');
+    const bcctx = baseCache.getContext('2d');
+    const overCache = document.createElement('canvas');
+    const occtx = overCache.getContext('2d');
+    if (!bctx || !bcctx || !occtx) return;
 
     let vw = window.innerWidth;
     let vh = window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
-    const cols = 26;
-    const rows = 20;
+    const cols = 18;
+    const rows = 16;
     const field = new Float32Array((cols + 1) * (rows + 1));
     const levels = [-1.15, -0.72, -0.28, 0.16, 0.6, 1.04];
+
+    let baseReady = false;
+    let overReady = false;
+    const baseImg = new Image();
+    const overImg = new Image();
+    let cacheW = 0;
+    let cacheH = 0;
+
+    function rebuildPortraitCaches() {
+      const imgAspect = baseReady && baseImg.naturalHeight > 0
+        ? baseImg.naturalWidth / baseImg.naturalHeight
+        : 4 / 3;
+      const isMob = vw < 768;
+      const basePortH = isMob ? 0.74 : 0.90;
+      cacheW = basePortH * vh * imgAspect;
+      cacheH = basePortH * vh;
+      const pw = Math.max(1, Math.round(cacheW * dpr));
+      const ph = Math.max(1, Math.round(cacheH * dpr));
+
+      if (baseReady) {
+        baseCache.width = pw;
+        baseCache.height = ph;
+        bcctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        bcctx.clearRect(0, 0, cacheW, cacheH);
+        bcctx.drawImage(baseImg, 0, 0, cacheW, cacheH);
+      }
+      if (overReady) {
+        overCache.width = pw;
+        overCache.height = ph;
+        occtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        occtx.clearRect(0, 0, cacheW, cacheH);
+        occtx.drawImage(overImg, 0, 0, cacheW, cacheH);
+      }
+    }
 
     function resize() {
       const rect = canvas.getBoundingClientRect();
@@ -480,54 +633,47 @@
       const ph = Math.round(vh * dpr);
       canvas.width = pw;
       canvas.height = ph;
-      maskCanvas.width = pw;
-      maskCanvas.height = ph;
+      bgCache.width = pw;
+      bgCache.height = ph;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      rebuildPortraitCaches();
     }
 
     resize();
     window.addEventListener('resize', resize);
 
-    let baseReady = false;
-    let overReady = false;
-    const baseImg = new Image();
-    const overImg = new Image();
-    baseImg.onload = () => { baseReady = true; };
-    overImg.onload = () => { overReady = true; };
+    baseImg.onload = () => {
+      baseReady = true;
+      rebuildPortraitCaches();
+    };
+    overImg.onload = () => {
+      overReady = true;
+      rebuildPortraitCaches();
+    };
     baseImg.src = canvas.dataset.baseSrc || 'assets/hero-normal.png';
     overImg.src = canvas.dataset.overlaySrc || 'assets/hero-engineer.png';
-    if (baseImg.complete && baseImg.naturalWidth > 0) baseReady = true;
-    if (overImg.complete && overImg.naturalWidth > 0) overReady = true;
+    if (baseImg.complete && baseImg.naturalWidth > 0) {
+      baseReady = true;
+      rebuildPortraitCaches();
+    }
+    if (overImg.complete && overImg.naturalWidth > 0) {
+      overReady = true;
+      rebuildPortraitCaches();
+    }
 
     const ctrl = createHeroSweepController(canvas, () => ({ vw, vh }));
-    const trail = [];
+    const spine = [];
     let time = 0;
     let lastNow = performance.now();
+    let lastBgAt = -1000;
+    let lastBgSp = -1;
 
     const resetClock = () => {
       if (document.visibilityState === 'visible') lastNow = performance.now();
     };
     document.addEventListener('visibilitychange', resetClock);
     window.addEventListener('pageshow', () => { lastNow = performance.now(); });
-
-    function drawLockedBands(targetCtx, isMob, expandPx) {
-      const gW = (isMob ? 0.095 : 0.092) * vh * 1.9 + expandPx;
-      const cW = (isMob ? 0.082 : 0.080) * vh * 1.9 + expandPx;
-      targetCtx.lineCap = 'round';
-
-      targetCtx.lineWidth = gW;
-      targetCtx.beginPath();
-      targetCtx.moveTo(vw * (isMob ? 0.14 : 0.24), vh * (1 - (isMob ? 0.50 : 0.62)));
-      targetCtx.lineTo(vw * (isMob ? 0.86 : 0.76), vh * (1 - (isMob ? 0.44 : 0.56)));
-      targetCtx.stroke();
-
-      targetCtx.lineWidth = cW;
-      targetCtx.beginPath();
-      targetCtx.moveTo(vw * (isMob ? 0.82 : 0.74), vh * (1 - (isMob ? 0.30 : 0.42)));
-      targetCtx.lineTo(vw * (isMob ? 0.18 : 0.26), vh * (1 - (isMob ? 0.23 : 0.33)));
-      targetCtx.stroke();
-    }
 
     function render() {
       const wallNow = performance.now();
@@ -536,73 +682,83 @@
 
       const sp = Math.max(0, Math.min(1, window.__heroShrinkProgress || 0));
       const interactiveAlpha = Math.max(0, 1 - sp * 5.0);
-      const rect = canvas.getBoundingClientRect();
-      const onScreen = rect.bottom > 0 && rect.top < window.innerHeight;
+      const onScreen = document.visibilityState === 'visible' && window.scrollY < vh * 1.15;
 
       const st = ctrl.step(wallNow, dt, sp, onScreen);
 
       if (onScreen) {
         if (st.brushStrength > 0.001 && sp <= 0.08) {
-          trail.push({
-            x1: st.prevHeadX,
-            y1: st.prevHeadY,
-            x2: st.headX,
-            y2: st.headY,
-            r: st.brushRadiusPx,
-            str: st.brushStrength,
-            age: 0,
-            life: 0.72
-          });
-          if (trail.length > 44) trail.shift();
+          const prevPt = spine.length ? spine[spine.length - 1] : null;
+          if (!prevPt || Math.hypot(st.headX - prevPt.x, st.headY - prevPt.y) >= 4) {
+            spine.push({
+              x: st.headX,
+              y: st.headY,
+              r: st.brushRadiusPx,
+              str: st.brushStrength,
+              age: 0,
+              life: 0.64
+            });
+            if (spine.length > 26) spine.shift();
+          }
         }
 
         let writeIdx = 0;
-        for (let i = 0; i < trail.length; i++) {
-          const pt = trail[i];
+        for (let i = 0; i < spine.length; i++) {
+          const pt = spine[i];
           pt.age += dt;
-          if (pt.age < pt.life) trail[writeIdx++] = pt;
+          if (pt.age < pt.life) spine[writeIdx++] = pt;
         }
-        trail.length = writeIdx;
+        spine.length = writeIdx;
 
-        // 1. Interpolated backdrop + analytical topographic contours
-        const bgR = Math.round(244 + (198 - 244) * sp);
-        const bgG = Math.round(245 + (200 - 245) * sp);
-        const bgB = Math.round(239 + (192 - 239) * sp);
-        ctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
-        ctx.fillRect(0, 0, vw, vh);
+        // Build effective render spine including current live head for sub-pixel smoothness
+        let renderPts = spine;
+        if (st.brushStrength > 0.001 && sp <= 0.08 && spine.length > 0) {
+          const tip = spine[spine.length - 1];
+          if (Math.hypot(st.headX - tip.x, st.headY - tip.y) > 0.5) {
+            renderPts = spine.slice();
+            renderPts.push({
+              x: st.headX,
+              y: st.headY,
+              r: st.brushRadiusPx,
+              str: st.brushStrength,
+              age: 0,
+              life: 0.64
+            });
+          }
+        }
 
-        const mx = pointer.active ? pointer.x / Math.max(vw, 1) : st.headX / Math.max(vw, 1);
-        const my = pointer.active ? pointer.y / Math.max(vh, 1) : st.headY / Math.max(vh, 1);
-        buildContourGrid(field, cols, rows, time, mx, my, true);
-        const lineAlpha = (0.125 + sp * 0.04).toFixed(3);
-        strokeContours(ctx, field, cols, rows, vw, vh, levels, `rgba(27, 30, 22, ${lineAlpha})`, 1.15);
+        // 1. Throttled cached contour backdrop layer (12fps unless scroll-shrink shifts)
+        if (wallNow - lastBgAt >= 83 || Math.abs(sp - lastBgSp) > 0.015) {
+          lastBgAt = wallNow;
+          lastBgSp = sp;
+          const bgR = Math.round(244 + (198 - 244) * sp);
+          const bgG = Math.round(245 + (200 - 245) * sp);
+          const bgB = Math.round(239 + (192 - 239) * sp);
+          bctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
+          bctx.fillRect(0, 0, vw, vh);
 
-        // 2. Warm-grey aerodynamic slipstream behind portrait
-        if ((trail.length > 0 || st.heroLocked) && interactiveAlpha > 0.01) {
+          const mx = pointer.active ? pointer.x / Math.max(vw, 1) : st.headX / Math.max(vw, 1);
+          const my = pointer.active ? pointer.y / Math.max(vh, 1) : st.headY / Math.max(vh, 1);
+          buildContourGrid(field, cols, rows, time, mx, my, true);
+          const lineAlpha = (0.125 + sp * 0.04).toFixed(3);
+          strokeContours(bctx, field, cols, rows, vw, vh, levels, `rgba(27, 30, 22, ${lineAlpha})`, 1.15);
+        }
+
+        // Blit 1: Cached contour backdrop
+        ctx.drawImage(bgCache, 0, 0, vw, vh);
+
+        const hasRibbon = (renderPts.length > 0 || st.heroLocked) && interactiveAlpha > 0.01;
+
+        // Draw Call 2: Single smooth closed slipstream polygon behind portrait
+        if (hasRibbon) {
           ctx.save();
-          ctx.strokeStyle = 'rgb(227, 228, 221)';
-          ctx.lineCap = 'round';
-          for (let i = 0; i < trail.length; i++) {
-            const pt = trail[i];
-            const k = pt.age / pt.life;
-            const shrink = Math.max(0.05, 1 - k * 0.72);
-            const alpha = Math.pow(Math.max(0, 1 - k), 1.35) * pt.str * 0.82 * interactiveAlpha;
-            if (alpha <= 0.01) continue;
-            ctx.globalAlpha = alpha;
-            ctx.lineWidth = Math.max(4, pt.r * 2.15 * shrink);
-            ctx.beginPath();
-            ctx.moveTo(pt.x1, pt.y1);
-            ctx.lineTo(pt.x2, pt.y2);
-            ctx.stroke();
-          }
-          if (st.heroLocked) {
-            ctx.globalAlpha = 0.82 * interactiveAlpha;
-            drawLockedBands(ctx, st.isMob, 18);
-          }
+          traceRibbonPath(ctx, renderPts, 14, time, st.heroLocked, st.isMob, vw, vh);
+          ctx.fillStyle = `rgba(227, 228, 221, ${(0.82 * interactiveAlpha).toFixed(3)})`;
+          ctx.fill();
           ctx.restore();
         }
 
-        // 3. Base Portrait (hero-normal.png) at exact WebGL uPortRect coordinates
+        // Compute portrait coordinates
         const imgAspect = baseReady && baseImg.naturalHeight > 0
           ? baseImg.naturalWidth / baseImg.naturalHeight
           : 4 / 3;
@@ -613,45 +769,18 @@
         const drawX = (vw - drawW) * 0.5 + st.smoothPx;
         const drawY = vh - portBottom * vh - drawH;
 
-        if (baseReady) {
-          ctx.drawImage(baseImg, drawX, drawY, drawW, drawH);
+        // Draw Call 3: 1:1 pre-scaled base portrait
+        if (baseReady && baseCache.width > 0) {
+          ctx.drawImage(baseCache, drawX, drawY, drawW, drawH);
         }
 
-        // 4. Masked Ski Goggles & Gore-Tex Overlay (hero-engineer.png) via source-in
-        if ((trail.length > 0 || st.heroLocked) && interactiveAlpha > 0.01 && overReady) {
-          mctx.globalCompositeOperation = 'source-over';
-          mctx.clearRect(0, 0, vw, vh);
-          mctx.strokeStyle = '#ffffff';
-          mctx.lineCap = 'round';
-
-          for (let i = 0; i < trail.length; i++) {
-            const pt = trail[i];
-            const k = pt.age / pt.life;
-            const shrink = Math.max(0.05, 1 - k * 0.68);
-            const alpha = Math.pow(Math.max(0, 1 - k), 1.4) * pt.str;
-            if (alpha <= 0.02) continue;
-            const wobble = 1 + 0.08 * Math.sin(time * 2.6 + i * 0.65);
-            mctx.globalAlpha = Math.min(1, alpha);
-            mctx.lineWidth = Math.max(4, pt.r * 1.95 * shrink * wobble);
-            mctx.beginPath();
-            mctx.moveTo(pt.x1, pt.y1);
-            mctx.lineTo(pt.x2, pt.y2);
-            mctx.stroke();
-          }
-
-          if (st.heroLocked) {
-            mctx.globalAlpha = 1;
-            drawLockedBands(mctx, st.isMob, 0);
-          }
-
-          mctx.globalCompositeOperation = 'source-in';
-          mctx.globalAlpha = 1;
-          mctx.drawImage(overImg, drawX, drawY, drawW, drawH);
-          mctx.globalCompositeOperation = 'source-over';
-
+        // Draw Call 4: Hardware ctx.clip() + 1:1 pre-scaled overlay portrait (zero offscreen blits)
+        if (hasRibbon && overReady && overCache.width > 0) {
           ctx.save();
-          ctx.globalAlpha = interactiveAlpha;
-          ctx.drawImage(maskCanvas, 0, 0, vw, vh);
+          traceRibbonPath(ctx, renderPts, 0, time, st.heroLocked, st.isMob, vw, vh);
+          ctx.clip();
+          if (interactiveAlpha < 0.99) ctx.globalAlpha = interactiveAlpha;
+          ctx.drawImage(overCache, drawX, drawY, drawW, drawH);
           ctx.restore();
         }
       }
@@ -672,8 +801,9 @@
 
     const isIOS = /iP(hone|ad|od)/i.test(navigator.userAgent) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isMobilePhone = isIOS || (window.matchMedia('(pointer: coarse)').matches && window.innerWidth < 992);
     const force2D = /[?&]force2d=1/i.test(window.location.search);
-    if (isIOS || force2D) {
+    if (isMobilePhone || force2D) {
       initHero2DRenderer(canvas);
       return;
     }
