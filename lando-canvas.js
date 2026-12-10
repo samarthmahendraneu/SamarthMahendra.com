@@ -198,11 +198,485 @@
   }
 
   /* ------------------------------------------------------------------------
-     2. 1:1 Lando Norris WebGL Ping-Pong Liquid Metaball & Contour Hero Engine
+     Shared Hero Sweep Choreography & Touch/Mouse Controller (WebGL + 2D)
+     ------------------------------------------------------------------------ */
+  function getChoreoPos(idx, u, vw, vh) {
+    const isMob = vw < 768;
+    if (idx === 0) {
+      return {
+        x: vw * (0.14 + 0.72 * u),
+        y: vh * (isMob ? 0.56 : 0.42) + Math.sin(u * Math.PI * 1.45) * (vh * 0.055)
+      };
+    }
+    if (idx === 1) {
+      return {
+        x: vw * (0.86 - 0.72 * u),
+        y: vh * (isMob ? 0.72 : 0.62) - Math.sin(u * Math.PI * 1.35) * (vh * 0.065)
+      };
+    }
+    return {
+      x: vw * (0.50 - 0.36 * Math.cos(u * Math.PI * 2.0)),
+      y: vh * ((isMob ? 0.52 : 0.39) + u * 0.22)
+    };
+  }
+
+  function createHeroSweepController(canvas, getSize) {
+    let mode = 'auto';
+    let heroLocked = false;
+    let lastUserMoveAt = 0;
+    let isTouchUser = false;
+    let cycleT = 0.0;
+    let cycleIdx = 0;
+
+    const initSize = getSize();
+    const p0 = getChoreoPos(0, 0, initSize.vw, initSize.vh);
+    let headX = p0.x;
+    let headY = p0.y;
+    let prevHeadX = p0.x;
+    let prevHeadY = p0.y;
+    let targetX = p0.x;
+    let targetY = p0.y;
+    let smoothPx = 0;
+    let smoothPy = 0;
+    let targetPx = 0;
+    let targetPy = 0;
+    let brushRadiusPx = initSize.vw < 768 ? 76 : 90;
+
+    window.toggleHeroLock = function () {
+      heroLocked = !heroLocked;
+      if (heroLocked) {
+        mode = 'locked';
+      } else {
+        mode = 'auto';
+        cycleT = 0;
+      }
+      return heroLocked;
+    };
+
+    window.triggerHeroIntroSweep = function () {
+      if (heroLocked) return;
+      const { vw, vh } = getSize();
+      mode = 'auto';
+      cycleIdx = 0;
+      cycleT = 0.0;
+      const startP = getChoreoPos(0, 0, vw, vh);
+      headX = startP.x;
+      headY = startP.y;
+      prevHeadX = startP.x;
+      prevHeadY = startP.y;
+      targetX = startP.x;
+      targetY = startP.y;
+    };
+
+    function activateUserTarget(clientX, clientY, fromTouch) {
+      if (heroLocked) return;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.bottom <= 0 || rect.top >= window.innerHeight) return;
+
+      const { vw, vh } = getSize();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      if (x < 0 || x > vw || y < 0 || y > vh) return;
+
+      lastUserMoveAt = performance.now();
+      isTouchUser = !!fromTouch;
+      targetPx = ((x / vw) - 0.5) * -14;
+      targetPy = ((y / vh) - 0.5) * -8;
+
+      if (mode !== 'user') {
+        headX = x;
+        headY = y;
+        prevHeadX = x;
+        prevHeadY = y;
+        mode = 'user';
+      }
+
+      targetX = x;
+      targetY = y;
+    }
+
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerType !== 'touch') {
+        activateUserTarget(e.clientX, e.clientY, false);
+      }
+    }, { passive: true });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch') {
+        activateUserTarget(e.clientX, e.clientY, false);
+      }
+    }, { passive: true });
+
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchDraggingHero = false;
+
+    canvas.addEventListener('touchstart', (e) => {
+      if (e.touches && e.touches.length > 0) {
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+        touchDraggingHero = false;
+      }
+    }, { passive: true });
+
+    canvas.addEventListener('touchmove', (e) => {
+      if (!e.touches || e.touches.length === 0) return;
+      const tx = e.touches[0].clientX;
+      const ty = e.touches[0].clientY;
+      if (!touchDraggingHero) {
+        const dx = tx - touchStartX;
+        const dy = ty - touchStartY;
+        if (Math.hypot(dx, dy) > 10 && Math.abs(dx) >= Math.abs(dy) * 0.75) {
+          touchDraggingHero = true;
+        }
+      }
+      if (touchDraggingHero) {
+        activateUserTarget(tx, ty, true);
+      }
+    }, { passive: true });
+
+    canvas.addEventListener('touchend', () => {
+      if (touchDraggingHero) {
+        lastUserMoveAt = performance.now();
+        isTouchUser = true;
+      }
+      touchDraggingHero = false;
+    }, { passive: true });
+
+    canvas.addEventListener('pointerleave', () => {
+      targetPx = 0;
+      targetPy = 0;
+    });
+
+    return {
+      step(wallNow, dt, sp, onScreen) {
+        const { vw, vh } = getSize();
+        const isMob = vw < 768;
+        const cycleDur = reducedMotion ? 3.6 : (isMob ? 2.6 : 3.5);
+        const sweepDur = reducedMotion ? 1.7 : (isMob ? 1.55 : 1.45);
+        const idleTimeoutMs = isTouchUser ? 1100 : 2800;
+        let brushStrength = 0.0;
+
+        if (onScreen) {
+          if (mode === 'user' && !heroLocked && wallNow - lastUserMoveAt > idleTimeoutMs) {
+            mode = 'auto';
+            isTouchUser = false;
+            cycleIdx = (cycleIdx + 1) % 3;
+            cycleT = 0.0;
+            const restartP = getChoreoPos(cycleIdx, 0, vw, vh);
+            headX = restartP.x;
+            headY = restartP.y;
+            prevHeadX = restartP.x;
+            prevHeadY = restartP.y;
+            targetX = restartP.x;
+            targetY = restartP.y;
+          }
+
+          if (mode === 'auto' && sp <= 0.08) {
+            const prevCycleT = cycleT;
+            cycleT += dt;
+            if (cycleT >= cycleDur) {
+              cycleT = 0.0;
+              cycleIdx = (cycleIdx + 1) % 3;
+              const np = getChoreoPos(cycleIdx, 0, vw, vh);
+              headX = np.x;
+              headY = np.y;
+              prevHeadX = np.x;
+              prevHeadY = np.y;
+              targetX = np.x;
+              targetY = np.y;
+            } else if (prevCycleT === 0 && cycleT > 0) {
+              const np = getChoreoPos(cycleIdx, 0, vw, vh);
+              headX = np.x;
+              headY = np.y;
+              prevHeadX = np.x;
+              prevHeadY = np.y;
+            }
+
+            if (cycleT <= sweepDur) {
+              const u = Math.min(1.0, cycleT / sweepDur);
+              const choreoP = getChoreoPos(cycleIdx, u, vw, vh);
+              targetX = choreoP.x;
+              targetY = choreoP.y;
+              targetPx = ((choreoP.x / vw) - 0.5) * -10;
+              targetPy = ((choreoP.y / vh) - 0.5) * -6;
+
+              prevHeadX = headX;
+              prevHeadY = headY;
+              const ease = 1 - Math.exp(-18 * dt);
+              headX += (targetX - headX) * ease;
+              headY += (targetY - headY) * ease;
+
+              brushStrength = 0.65 + 0.35 * Math.sin(u * Math.PI);
+              const targetR = isMob ? 76 : 88;
+              brushRadiusPx += (targetR - brushRadiusPx) * (1 - Math.exp(-10 * dt));
+            }
+          } else if (mode === 'user' && sp <= 0.08) {
+            prevHeadX = headX;
+            prevHeadY = headY;
+            const ease = 1 - Math.exp(-22 * dt);
+            headX += (targetX - headX) * ease;
+            headY += (targetY - headY) * ease;
+
+            const moveDist = Math.hypot(headX - prevHeadX, headY - prevHeadY);
+            const speedPxPerSec = moveDist / dt;
+            const movingNow = (wallNow - lastUserMoveAt < 120) || moveDist > 1.2;
+            if (movingNow) {
+              brushStrength = 1.0;
+              const targetR = isMob
+                ? Math.max(66, Math.min(96, 68 + speedPxPerSec * 0.018))
+                : Math.max(84, Math.min(122, 86 + speedPxPerSec * 0.024));
+              brushRadiusPx += (targetR - brushRadiusPx) * (1 - Math.exp(-12 * dt));
+            }
+          }
+
+          const pEase = 1 - Math.exp(-6.0 * dt);
+          smoothPx += (targetPx - smoothPx) * pEase;
+          smoothPy += (targetPy - smoothPy) * pEase;
+        }
+
+        return {
+          headX,
+          headY,
+          prevHeadX,
+          prevHeadY,
+          brushRadiusPx,
+          brushStrength,
+          smoothPx,
+          smoothPy,
+          heroLocked,
+          isMob
+        };
+      }
+    };
+  }
+
+  /* ------------------------------------------------------------------------
+     2A. iOS WebKit & Universal Fallback 2D Liquid-Ribbon Renderer
+     ------------------------------------------------------------------------ */
+  function initHero2DRenderer(canvas) {
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) return;
+
+    const maskCanvas = document.createElement('canvas');
+    const mctx = maskCanvas.getContext('2d');
+    if (!mctx) return;
+
+    let vw = window.innerWidth;
+    let vh = window.innerHeight;
+    let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+
+    const cols = 26;
+    const rows = 20;
+    const field = new Float32Array((cols + 1) * (rows + 1));
+    const levels = [-1.15, -0.72, -0.28, 0.16, 0.6, 1.04];
+
+    function resize() {
+      const rect = canvas.getBoundingClientRect();
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      vw = Math.max(320, rect.width || window.innerWidth);
+      vh = Math.max(420, rect.height || window.innerHeight);
+      const pw = Math.round(vw * dpr);
+      const ph = Math.round(vh * dpr);
+      canvas.width = pw;
+      canvas.height = ph;
+      maskCanvas.width = pw;
+      maskCanvas.height = ph;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    resize();
+    window.addEventListener('resize', resize);
+
+    let baseReady = false;
+    let overReady = false;
+    const baseImg = new Image();
+    const overImg = new Image();
+    baseImg.onload = () => { baseReady = true; };
+    overImg.onload = () => { overReady = true; };
+    baseImg.src = canvas.dataset.baseSrc || 'assets/hero-normal.png';
+    overImg.src = canvas.dataset.overlaySrc || 'assets/hero-engineer.png';
+    if (baseImg.complete && baseImg.naturalWidth > 0) baseReady = true;
+    if (overImg.complete && overImg.naturalWidth > 0) overReady = true;
+
+    const ctrl = createHeroSweepController(canvas, () => ({ vw, vh }));
+    const trail = [];
+    let time = 0;
+    let lastNow = performance.now();
+
+    const resetClock = () => {
+      if (document.visibilityState === 'visible') lastNow = performance.now();
+    };
+    document.addEventListener('visibilitychange', resetClock);
+    window.addEventListener('pageshow', () => { lastNow = performance.now(); });
+
+    function drawLockedBands(targetCtx, isMob, expandPx) {
+      const gW = (isMob ? 0.095 : 0.092) * vh * 1.9 + expandPx;
+      const cW = (isMob ? 0.082 : 0.080) * vh * 1.9 + expandPx;
+      targetCtx.lineCap = 'round';
+
+      targetCtx.lineWidth = gW;
+      targetCtx.beginPath();
+      targetCtx.moveTo(vw * (isMob ? 0.14 : 0.24), vh * (1 - (isMob ? 0.50 : 0.62)));
+      targetCtx.lineTo(vw * (isMob ? 0.86 : 0.76), vh * (1 - (isMob ? 0.44 : 0.56)));
+      targetCtx.stroke();
+
+      targetCtx.lineWidth = cW;
+      targetCtx.beginPath();
+      targetCtx.moveTo(vw * (isMob ? 0.82 : 0.74), vh * (1 - (isMob ? 0.30 : 0.42)));
+      targetCtx.lineTo(vw * (isMob ? 0.18 : 0.26), vh * (1 - (isMob ? 0.23 : 0.33)));
+      targetCtx.stroke();
+    }
+
+    function render() {
+      const wallNow = performance.now();
+      const dt = Math.min(0.05, Math.max(0.004, (wallNow - lastNow) / 1000));
+      lastNow = wallNow;
+
+      const sp = Math.max(0, Math.min(1, window.__heroShrinkProgress || 0));
+      const interactiveAlpha = Math.max(0, 1 - sp * 5.0);
+      const rect = canvas.getBoundingClientRect();
+      const onScreen = rect.bottom > 0 && rect.top < window.innerHeight;
+
+      const st = ctrl.step(wallNow, dt, sp, onScreen);
+
+      if (onScreen) {
+        if (st.brushStrength > 0.001 && sp <= 0.08) {
+          trail.push({
+            x1: st.prevHeadX,
+            y1: st.prevHeadY,
+            x2: st.headX,
+            y2: st.headY,
+            r: st.brushRadiusPx,
+            str: st.brushStrength,
+            age: 0,
+            life: 0.72
+          });
+          if (trail.length > 44) trail.shift();
+        }
+
+        let writeIdx = 0;
+        for (let i = 0; i < trail.length; i++) {
+          const pt = trail[i];
+          pt.age += dt;
+          if (pt.age < pt.life) trail[writeIdx++] = pt;
+        }
+        trail.length = writeIdx;
+
+        // 1. Interpolated backdrop + analytical topographic contours
+        const bgR = Math.round(244 + (198 - 244) * sp);
+        const bgG = Math.round(245 + (200 - 245) * sp);
+        const bgB = Math.round(239 + (192 - 239) * sp);
+        ctx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
+        ctx.fillRect(0, 0, vw, vh);
+
+        const mx = pointer.active ? pointer.x / Math.max(vw, 1) : st.headX / Math.max(vw, 1);
+        const my = pointer.active ? pointer.y / Math.max(vh, 1) : st.headY / Math.max(vh, 1);
+        buildContourGrid(field, cols, rows, time, mx, my, true);
+        const lineAlpha = (0.125 + sp * 0.04).toFixed(3);
+        strokeContours(ctx, field, cols, rows, vw, vh, levels, `rgba(27, 30, 22, ${lineAlpha})`, 1.15);
+
+        // 2. Warm-grey aerodynamic slipstream behind portrait
+        if ((trail.length > 0 || st.heroLocked) && interactiveAlpha > 0.01) {
+          ctx.save();
+          ctx.strokeStyle = 'rgb(227, 228, 221)';
+          ctx.lineCap = 'round';
+          for (let i = 0; i < trail.length; i++) {
+            const pt = trail[i];
+            const k = pt.age / pt.life;
+            const shrink = Math.max(0.05, 1 - k * 0.72);
+            const alpha = Math.pow(Math.max(0, 1 - k), 1.35) * pt.str * 0.82 * interactiveAlpha;
+            if (alpha <= 0.01) continue;
+            ctx.globalAlpha = alpha;
+            ctx.lineWidth = Math.max(4, pt.r * 2.15 * shrink);
+            ctx.beginPath();
+            ctx.moveTo(pt.x1, pt.y1);
+            ctx.lineTo(pt.x2, pt.y2);
+            ctx.stroke();
+          }
+          if (st.heroLocked) {
+            ctx.globalAlpha = 0.82 * interactiveAlpha;
+            drawLockedBands(ctx, st.isMob, 18);
+          }
+          ctx.restore();
+        }
+
+        // 3. Base Portrait (hero-normal.png) at exact WebGL uPortRect coordinates
+        const imgAspect = baseReady && baseImg.naturalHeight > 0
+          ? baseImg.naturalWidth / baseImg.naturalHeight
+          : 4 / 3;
+        const portH = st.isMob ? 0.74 : (0.90 - sp * 0.16);
+        const drawH = portH * vh;
+        const drawW = drawH * imgAspect;
+        const portBottom = (st.isMob ? 0.0 : sp * 0.14) - (st.smoothPy * 0.25) / vh;
+        const drawX = (vw - drawW) * 0.5 + st.smoothPx;
+        const drawY = vh - portBottom * vh - drawH;
+
+        if (baseReady) {
+          ctx.drawImage(baseImg, drawX, drawY, drawW, drawH);
+        }
+
+        // 4. Masked Ski Goggles & Gore-Tex Overlay (hero-engineer.png) via source-in
+        if ((trail.length > 0 || st.heroLocked) && interactiveAlpha > 0.01 && overReady) {
+          mctx.globalCompositeOperation = 'source-over';
+          mctx.clearRect(0, 0, vw, vh);
+          mctx.strokeStyle = '#ffffff';
+          mctx.lineCap = 'round';
+
+          for (let i = 0; i < trail.length; i++) {
+            const pt = trail[i];
+            const k = pt.age / pt.life;
+            const shrink = Math.max(0.05, 1 - k * 0.68);
+            const alpha = Math.pow(Math.max(0, 1 - k), 1.4) * pt.str;
+            if (alpha <= 0.02) continue;
+            const wobble = 1 + 0.08 * Math.sin(time * 2.6 + i * 0.65);
+            mctx.globalAlpha = Math.min(1, alpha);
+            mctx.lineWidth = Math.max(4, pt.r * 1.95 * shrink * wobble);
+            mctx.beginPath();
+            mctx.moveTo(pt.x1, pt.y1);
+            mctx.lineTo(pt.x2, pt.y2);
+            mctx.stroke();
+          }
+
+          if (st.heroLocked) {
+            mctx.globalAlpha = 1;
+            drawLockedBands(mctx, st.isMob, 0);
+          }
+
+          mctx.globalCompositeOperation = 'source-in';
+          mctx.globalAlpha = 1;
+          mctx.drawImage(overImg, drawX, drawY, drawW, drawH);
+          mctx.globalCompositeOperation = 'source-over';
+
+          ctx.save();
+          ctx.globalAlpha = interactiveAlpha;
+          ctx.drawImage(maskCanvas, 0, 0, vw, vh);
+          ctx.restore();
+        }
+      }
+
+      time += dt * (reducedMotion ? 0.25 : 0.65);
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
+  }
+
+  /* ------------------------------------------------------------------------
+     2B. 1:1 Lando Norris WebGL Ping-Pong Liquid Metaball & Contour Hero Engine
      ------------------------------------------------------------------------ */
   function initHeroRibbonReveal() {
     const canvas = document.getElementById('hero-reveal-canvas');
     if (!canvas) return;
+
+    const isIOS = /iP(hone|ad|od)/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const force2D = /[?&]force2d=1/i.test(window.location.search);
+    if (isIOS || force2D) {
+      initHero2DRenderer(canvas);
+      return;
+    }
 
     const gl = canvas.getContext('webgl', {
       alpha: false,
@@ -218,7 +692,7 @@
     });
 
     if (!gl) {
-      console.warn('WebGL unavailable for hero-reveal-canvas');
+      initHero2DRenderer(canvas);
       return;
     }
 
@@ -290,7 +764,8 @@
         );
         vec2 advUv = clamp(vUv - flow * uDt * 0.015, 0.001, 0.999);
         float prev = texture2D(uPrev, advUv).r;
-        prev *= exp(-uDt * 1.48);
+        // Subtractive floor avoids 8-bit quantization stalling at 120Hz ProMotion refresh rates
+        prev = max(0.0, prev * exp(-uDt * 1.55) - max(uDt * 0.14, 0.0045));
 
         float stamp = 0.0;
         if (uBrushStrength > 0.001) {
@@ -458,7 +933,10 @@
 
     const trailProg = createProgram(QUAD_VS, TRAIL_FS);
     const compProg = createProgram(QUAD_VS, COMPOSITE_FS);
-    if (!trailProg || !compProg) return;
+    if (!trailProg || !compProg) {
+      initHero2DRenderer(canvas);
+      return;
+    }
 
     const quadBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
@@ -508,24 +986,28 @@
 
     const baseImg = new Image();
     const overImg = new Image();
-    baseImg.onload = () => {
+    const uploadBaseTex = () => {
+      gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, baseTex);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, baseImg);
       baseReady = true;
-      if (reducedMotion) render(performance.now());
     };
-    overImg.onload = () => {
+    const uploadOverTex = () => {
+      gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, overTex);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, overImg);
       overReady = true;
-      if (reducedMotion) render(performance.now());
     };
+    baseImg.onload = uploadBaseTex;
+    overImg.onload = uploadOverTex;
     baseImg.src = canvas.dataset.baseSrc || 'assets/hero-normal.png';
     overImg.src = canvas.dataset.overlaySrc || 'assets/hero-engineer.png';
+    if (baseImg.complete && baseImg.naturalWidth > 0) uploadBaseTex();
+    if (overImg.complete && overImg.naturalWidth > 0) uploadOverTex();
 
     // Uniform locations
     const tLoc = {
@@ -582,265 +1064,38 @@
     resize();
     window.addEventListener('resize', resize);
 
+    const ctrl = createHeroSweepController(canvas, () => ({ vw, vh }));
     let time = 0;
     let lastNow = performance.now();
-    let smoothPx = 0;
-    let smoothPy = 0;
-    let targetPx = 0;
-    let targetPy = 0;
 
-    // 'auto' | 'user' | 'locked'
-    let mode = reducedMotion ? 'locked' : 'auto';
-    let heroLocked = reducedMotion;
-    let lastUserMoveAt = 0;
-    let isTouchUser = false;
-
-    // Periodic idle autonomous sweep cycles (tighter cadence & wider sweep on mobile)
-    let cycleT = 0.0;
-    let cycleIdx = 0;
-
-    function getChoreoPos(idx, u) {
-      const isMob = vw < 768;
-      if (idx === 0) {
-        // Wide L->R Goggles & Eyes S-pass extending out into background slipstream
-        return {
-          x: vw * (0.14 + 0.72 * u),
-          y: vh * (isMob ? 0.56 : 0.42) + Math.sin(u * Math.PI * 1.45) * (vh * 0.055)
-        };
-      }
-      if (idx === 1) {
-        // Wide R->L Gore-Tex Collar & Jawline sweep
-        return {
-          x: vw * (0.86 - 0.72 * u),
-          y: vh * (isMob ? 0.72 : 0.62) - Math.sin(u * Math.PI * 1.35) * (vh * 0.065)
-        };
-      }
-      // Dual serpentine S-pass from goggles curving right & back down across collar
-      const x = vw * (0.50 - 0.36 * Math.cos(u * Math.PI * 2.0));
-      const y = vh * ((isMob ? 0.52 : 0.39) + u * 0.22);
-      return { x, y };
-    }
-
-    const p0 = getChoreoPos(0, 0);
-    let headX = p0.x;
-    let headY = p0.y;
-    let prevHeadX = p0.x;
-    let prevHeadY = p0.y;
-    let targetX = p0.x;
-    let targetY = p0.y;
-    let brushRadiusPx = 92;
-
-    window.toggleHeroLock = function () {
-      heroLocked = !heroLocked;
-      if (heroLocked) {
-        mode = 'locked';
-      } else {
-        mode = reducedMotion ? 'locked' : 'auto';
-        cycleT = 0;
-      }
-      if (reducedMotion) render(performance.now());
-      return heroLocked;
+    const resetClock = () => {
+      if (document.visibilityState === 'visible') lastNow = performance.now();
     };
+    document.addEventListener('visibilitychange', resetClock);
+    window.addEventListener('pageshow', () => { lastNow = performance.now(); });
 
-    window.triggerHeroIntroSweep = function () {
-      if (reducedMotion || heroLocked) return;
-      mode = 'auto';
-      cycleIdx = 0;
-      cycleT = 0.0;
-      const startP = getChoreoPos(0, 0);
-      headX = startP.x;
-      headY = startP.y;
-      prevHeadX = startP.x;
-      prevHeadY = startP.y;
-      targetX = startP.x;
-      targetY = startP.y;
-    };
-
-    function activateUserTarget(clientX, clientY, fromTouch) {
-      if (heroLocked) return;
-      const rect = canvas.getBoundingClientRect();
-      if (rect.bottom <= 0 || rect.top >= window.innerHeight) return;
-
-      const x = clientX - rect.left;
-      const y = clientY - rect.top;
-      if (x < 0 || x > vw || y < 0 || y > vh) return;
-
-      lastUserMoveAt = performance.now();
-      isTouchUser = !!fromTouch;
-      targetPx = ((x / vw) - 0.5) * -14;
-      targetPy = ((y / vh) - 0.5) * -8;
-
-      if (mode !== 'user') {
-        headX = x;
-        headY = y;
-        prevHeadX = x;
-        prevHeadY = y;
-        mode = 'user';
-      }
-
-      targetX = x;
-      targetY = y;
-    }
-
-    window.addEventListener('pointermove', (e) => {
-      if (e.pointerType !== 'touch') {
-        activateUserTarget(e.clientX, e.clientY, false);
-      }
-    }, { passive: true });
-
-    canvas.addEventListener('pointerdown', (e) => {
-      if (e.pointerType !== 'touch') {
-        activateUserTarget(e.clientX, e.clientY, false);
-      }
-    }, { passive: true });
-
-    let touchStartX = 0;
-    let touchStartY = 0;
-    let touchDraggingHero = false;
-
-    canvas.addEventListener('touchstart', (e) => {
-      if (e.touches && e.touches.length > 0) {
-        touchStartX = e.touches[0].clientX;
-        touchStartY = e.touches[0].clientY;
-        touchDraggingHero = false;
-      }
-    }, { passive: true });
-
-    canvas.addEventListener('touchmove', (e) => {
-      if (!e.touches || e.touches.length === 0) return;
-      const tx = e.touches[0].clientX;
-      const ty = e.touches[0].clientY;
-      if (!touchDraggingHero) {
-        const dx = tx - touchStartX;
-        const dy = ty - touchStartY;
-        if (Math.hypot(dx, dy) > 10 && Math.abs(dx) >= Math.abs(dy) * 0.75) {
-          touchDraggingHero = true;
-        }
-      }
-      if (touchDraggingHero) {
-        activateUserTarget(tx, ty, true);
-      }
-    }, { passive: true });
-
-    canvas.addEventListener('touchend', () => {
-      if (touchDraggingHero) {
-        lastUserMoveAt = performance.now();
-        isTouchUser = true;
-      }
-      touchDraggingHero = false;
-    }, { passive: true });
-
-    canvas.addEventListener('pointerleave', () => {
-      targetPx = 0;
-      targetPy = 0;
-    });
-
-    function render(now) {
-      const currentNow = now || performance.now();
+    function render() {
       const wallNow = performance.now();
-      const dt = Math.min(0.05, Math.max(0.001, (currentNow - lastNow) / 1000));
-      lastNow = currentNow;
+      const dt = Math.min(0.05, Math.max(0.004, (wallNow - lastNow) / 1000));
+      lastNow = wallNow;
 
       const sp = Math.max(0, Math.min(1, window.__heroShrinkProgress || 0));
       const interactiveAlpha = Math.max(0, 1 - sp * 5.0);
 
       const rect = canvas.getBoundingClientRect();
       const onScreen = rect.bottom > 0 && rect.top < window.innerHeight;
-      const isMob = vw < 768;
-      const cycleDur = isMob ? 2.6 : 3.5;
-      const sweepDur = isMob ? 1.55 : 1.45;
-      const idleTimeoutMs = isTouchUser ? 1100 : 2800;
-
-      let brushStrength = 0.0;
-
-      if (onScreen && !reducedMotion) {
-        if (mode === 'user' && !heroLocked && wallNow - lastUserMoveAt > idleTimeoutMs) {
-          mode = 'auto';
-          isTouchUser = false;
-          cycleIdx = (cycleIdx + 1) % 3;
-          cycleT = 0.0;
-          const restartP = getChoreoPos(cycleIdx, 0);
-          headX = restartP.x;
-          headY = restartP.y;
-          prevHeadX = restartP.x;
-          prevHeadY = restartP.y;
-          targetX = restartP.x;
-          targetY = restartP.y;
-        }
-
-        if (mode === 'auto' && sp <= 0.08) {
-          const prevCycleT = cycleT;
-          cycleT += dt;
-          if (cycleT >= cycleDur) {
-            cycleT = 0.0;
-            cycleIdx = (cycleIdx + 1) % 3;
-            const np = getChoreoPos(cycleIdx, 0);
-            headX = np.x;
-            headY = np.y;
-            prevHeadX = np.x;
-            prevHeadY = np.y;
-            targetX = np.x;
-            targetY = np.y;
-          } else if (prevCycleT === 0 && cycleT > 0) {
-            const np = getChoreoPos(cycleIdx, 0);
-            headX = np.x;
-            headY = np.y;
-            prevHeadX = np.x;
-            prevHeadY = np.y;
-          }
-
-          if (cycleT <= sweepDur) {
-            const u = Math.min(1.0, cycleT / sweepDur);
-            const choreoP = getChoreoPos(cycleIdx, u);
-            targetX = choreoP.x;
-            targetY = choreoP.y;
-            targetPx = ((choreoP.x / vw) - 0.5) * -10;
-            targetPy = ((choreoP.y / vh) - 0.5) * -6;
-
-            prevHeadX = headX;
-            prevHeadY = headY;
-            const ease = 1 - Math.exp(-18 * dt);
-            headX += (targetX - headX) * ease;
-            headY += (targetY - headY) * ease;
-
-            brushStrength = 0.65 + 0.35 * Math.sin(u * Math.PI);
-            const targetR = isMob ? 76 : 88;
-            brushRadiusPx += (targetR - brushRadiusPx) * (1 - Math.exp(-10 * dt));
-          }
-        } else if (mode === 'user' && sp <= 0.08) {
-          prevHeadX = headX;
-          prevHeadY = headY;
-          const ease = 1 - Math.exp(-22 * dt);
-          headX += (targetX - headX) * ease;
-          headY += (targetY - headY) * ease;
-
-          const moveDist = Math.hypot(headX - prevHeadX, headY - prevHeadY);
-          const speedPxPerSec = moveDist / dt;
-          const movingNow = (wallNow - lastUserMoveAt < 120) || moveDist > 1.2;
-          if (movingNow) {
-            brushStrength = 1.0;
-            const targetR = isMob
-              ? Math.max(66, Math.min(96, 68 + speedPxPerSec * 0.018))
-              : Math.max(84, Math.min(122, 86 + speedPxPerSec * 0.024));
-            brushRadiusPx += (targetR - brushRadiusPx) * (1 - Math.exp(-12 * dt));
-          }
-        }
-      }
+      const st = ctrl.step(wallNow, dt, sp, onScreen);
 
       if (onScreen) {
-        const pEase = 1 - Math.exp(-6.0 * dt);
-        smoothPx += (targetPx - smoothPx) * pEase;
-        smoothPy += (targetPy - smoothPy) * pEase;
-
         const aspectVal = vw / Math.max(vh, 1);
-        const prevPosX = prevHeadX / vw;
-        const prevPosY = 1.0 - prevHeadY / vh;
-        const currPosX = headX / vw;
-        const currPosY = 1.0 - headY / vh;
-        const radiusUv = brushRadiusPx / Math.max(vh, 1);
-        const effBrush = sp <= 0.08 ? brushStrength : 0.0;
-        const lockedFlag = heroLocked ? 1.0 : 0.0;
-        const mobFlag = isMob ? 1.0 : 0.0;
+        const prevPosX = st.prevHeadX / vw;
+        const prevPosY = 1.0 - st.prevHeadY / vh;
+        const currPosX = st.headX / vw;
+        const currPosY = 1.0 - st.headY / vh;
+        const radiusUv = st.brushRadiusPx / Math.max(vh, 1);
+        const effBrush = sp <= 0.08 ? st.brushStrength : 0.0;
+        const lockedFlag = st.heroLocked ? 1.0 : 0.0;
+        const mobFlag = st.isMob ? 1.0 : 0.0;
 
         // Bind fullscreen quad once for both GPU passes
         gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
@@ -889,22 +1144,22 @@
         gl.bindTexture(gl.TEXTURE_2D, overTex);
         gl.uniform1i(cLoc.uOver, 2);
 
-        const mx = pointer.active ? pointer.x / Math.max(vw, 1) : headX / Math.max(vw, 1);
-        const my = pointer.active ? pointer.y / Math.max(vh, 1) : headY / Math.max(vh, 1);
+        const mx = pointer.active ? pointer.x / Math.max(vw, 1) : st.headX / Math.max(vw, 1);
+        const my = pointer.active ? pointer.y / Math.max(vh, 1) : st.headY / Math.max(vh, 1);
 
         const imgAspect = baseReady && baseImg.naturalHeight > 0
           ? baseImg.naturalWidth / baseImg.naturalHeight
           : 4 / 3;
-        const scaleFactor = isMob ? 0.74 : (0.90 - sp * 0.16);
+        const scaleFactor = st.isMob ? 0.74 : (0.90 - sp * 0.16);
         const portH = scaleFactor;
         const portW = (portH * vh * imgAspect) / vw;
-        const portLeft = 0.5 - portW * 0.5 + smoothPx / vw;
-        const portBottom = (isMob ? 0.0 : sp * 0.14) - (smoothPy * 0.25) / vh;
+        const portLeft = 0.5 - portW * 0.5 + st.smoothPx / vw;
+        const portBottom = (st.isMob ? 0.0 : sp * 0.14) - (st.smoothPy * 0.25) / vh;
 
         const auraScale = 1.032;
         const auraW = portW * auraScale;
         const auraH = portH * auraScale;
-        const auraLeft = portLeft - (auraW - portW) * 0.5 + (smoothPx * 0.35) / vw;
+        const auraLeft = portLeft - (auraW - portW) * 0.5 + (st.smoothPx * 0.35) / vw;
         const auraBottom = portBottom - (auraH - portH) * 0.35;
 
         gl.uniform1f(cLoc.uTime, time);
@@ -927,13 +1182,11 @@
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
 
-      if (!reducedMotion) {
-        time += dt * 0.65;
-        requestAnimationFrame(render);
-      }
+      time += dt * (reducedMotion ? 0.25 : 0.65);
+      requestAnimationFrame(render);
     }
 
-    render(performance.now());
+    requestAnimationFrame(render);
   }
 
   document.addEventListener('DOMContentLoaded', () => {
