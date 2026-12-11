@@ -266,20 +266,15 @@ button:hover .btn-swap-inner,
 }
 
 /* ==========================================================================
-   Preloader Curtain
+   Preloader Curtain (Knockout SM Window Zoom)
    ========================================================================== */
 .preloader {
   position: fixed;
   inset: 0;
-  background-color: var(--color--lime);
   color: var(--color--dark-green);
   z-index: 9999;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%);
   pointer-events: all;
+  overflow: hidden;
 }
 
 .preloader.is-done {
@@ -287,14 +282,12 @@ button:hover .btn-swap-inner,
   visibility: hidden;
 }
 
-.preloader-monogram {
-  width: 4.5rem;
-  height: 4.5rem;
-}
-
-.preloader-monogram path {
-  stroke-dasharray: 280;
-  stroke-dashoffset: 0;
+.preloader-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .preloader-label {
@@ -302,6 +295,7 @@ button:hover .btn-swap-inner,
   bottom: 2.4rem;
   left: 50%;
   transform: translateX(-50%);
+  z-index: 2;
   font-family: var(--font-sans);
   font-variation-settings: "wght" 700, "wdth" 92;
   font-size: 0.78rem;

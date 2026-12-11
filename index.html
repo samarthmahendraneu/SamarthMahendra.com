@@ -34,7 +34,7 @@
     rel="stylesheet">
 
   <!-- Lando Matched Design System -->
-  <link rel="stylesheet" href="lando.css?v=20261210d">
+  <link rel="stylesheet" href="lando.css?v=20261210e">
 
   <!-- Datadog RUM (preserved from original portfolio) -->
   <script>
@@ -63,11 +63,19 @@
   <!-- Fullscreen Topographic Contour Background -->
   <canvas id="topo-bg" aria-hidden="true"></canvas>
 
-  <!-- Preloader Curtain (#d2ff00 + SM Monogram + Slanted Wipe Exit) -->
+  <!-- Preloader Curtain (#d2ff00 + Transparent Knockout SM Portal Reveal) -->
   <div class="preloader" aria-hidden="true">
-    <svg class="preloader-monogram" viewBox="0 0 120 120" fill="none">
-      <path d="M52 24H22L18 58H48L44 94H14" stroke="#1B1E16" stroke-width="11" stroke-linecap="square" stroke-linejoin="miter" />
-      <path d="M62 94V24L84 62L106 24V94" stroke="#1B1E16" stroke-width="11" stroke-linecap="square" stroke-linejoin="miter" />
+    <svg class="preloader-svg" viewBox="0 0 1000 1000" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <mask id="preloader-sm-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="1000">
+          <rect x="0" y="0" width="1000" height="1000" fill="white" />
+          <g id="preloader-sm-cutout" transform="translate(500 500) scale(1) translate(-500 -500)">
+            <path class="preloader-sm-path" d="M483.5 442.25H434L427.4 498.35H476.9L470.3 557.75H420.8" stroke="black" stroke-width="24" stroke-linecap="square" stroke-linejoin="miter" fill="none" />
+            <path class="preloader-sm-path" d="M500 557.75V442.25L536.3 504.95L572.6 442.25V557.75" stroke="black" stroke-width="24" stroke-linecap="square" stroke-linejoin="miter" fill="none" />
+          </g>
+        </mask>
+      </defs>
+      <rect x="0" y="0" width="1000" height="1000" fill="#D2FF00" mask="url(#preloader-sm-mask)" />
     </svg>
     <span class="preloader-label">LOAD SAMARTH</span>
   </div>
@@ -1371,9 +1379,9 @@
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.7/dist/ScrollTrigger.min.js"></script>
 
   <!-- Portfolio Modules -->
-  <script src="lando-canvas.js?v=20261210d"></script>
-  <script src="lando-motion.js?v=20261210d"></script>
-  <script src="luma-widget.js?v=20261210d"></script>
+  <script src="lando-canvas.js?v=20261210e"></script>
+  <script src="lando-motion.js?v=20261210e"></script>
+  <script src="luma-widget.js?v=20261210e"></script>
 </body>
 
 </html>

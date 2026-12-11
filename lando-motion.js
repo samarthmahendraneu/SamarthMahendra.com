@@ -54,21 +54,27 @@
   }
 
   /* ------------------------------------------------------------------------
-     3. Preloader Slanted Diagonal Exit Curtain
+     3. Preloader Knockout SM Portal Zoom-Out Curtain
      ------------------------------------------------------------------------ */
   function initPreloader() {
     const preloader = document.querySelector('.preloader');
     if (!preloader) return;
 
+    const cutout = document.getElementById('preloader-sm-cutout');
+    const paths = preloader.querySelectorAll('.preloader-sm-path');
+    const label = preloader.querySelector('.preloader-label');
     const heroCanvas = document.getElementById('hero-reveal-canvas');
+
+    let finished = false;
     const finish = () => {
+      if (finished) return;
+      finished = true;
       preloader.classList.add('is-done');
       preloader.style.display = 'none';
       if (heroCanvas && !reducedMotion && typeof window.gsap !== 'undefined') {
-        window.gsap.fromTo(heroCanvas, { scale: 1.025, opacity: 0.94 }, {
+        window.gsap.fromTo(heroCanvas, { scale: 1.015 }, {
           scale: 1,
-          opacity: 1,
-          duration: 0.8,
+          duration: 0.7,
           ease: 'power3.out'
         });
       }
@@ -85,36 +91,54 @@
       return;
     }
 
-    const monogramPaths = preloader.querySelectorAll('.preloader-monogram path');
-    monogramPaths.forEach((p) => {
-      const len = p.getTotalLength ? p.getTotalLength() : 240;
+    paths.forEach((p) => {
+      const len = p.getTotalLength ? p.getTotalLength() : 420;
       p.style.strokeDasharray = `${len}`;
       p.style.strokeDashoffset = `${len}`;
     });
 
+    const zoom = { s: 1 };
     const tl = window.gsap.timeline({
       onComplete: finish
     });
 
-    tl.to(monogramPaths, {
+    tl.to(paths, {
       strokeDashoffset: 0,
-      duration: 0.52,
+      duration: 0.46,
       stagger: 0.08,
-      ease: 'power3.inOut'
-    })
-      .to(preloader, {
-        clipPath: 'polygon(0% 0%, 100% 0%, 100% 18%, 0% 42%)',
-        duration: 0.34,
-        ease: 'power3.in'
-      }, '+=0.12')
-      .to(preloader, {
-        clipPath: 'polygon(0% 0%, 100% 0%, 100% 0%, 0% 0%)',
-        duration: 0.36,
-        ease: 'power4.out'
-      });
+      ease: 'power2.inOut'
+    });
+
+    if (label) {
+      tl.to(label, {
+        opacity: 0,
+        duration: 0.22,
+        ease: 'power2.out'
+      }, '+=0.14');
+    }
+
+    if (cutout) {
+      tl.to(zoom, {
+        s: 52,
+        duration: 0.78,
+        ease: 'power3.in',
+        onUpdate: () => {
+          cutout.setAttribute(
+            'transform',
+            `translate(500 500) scale(${zoom.s.toFixed(3)}) translate(-500 -500)`
+          );
+        }
+      }, label ? '<' : '+=0.14');
+    }
+
+    tl.to(preloader, {
+      opacity: 0,
+      duration: 0.16,
+      ease: 'none'
+    }, '-=0.16');
 
     // Hard fallback safety
-    setTimeout(finish, 1800);
+    setTimeout(finish, 2200);
   }
 
   /* ------------------------------------------------------------------------
