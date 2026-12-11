@@ -416,8 +416,8 @@
       step(wallNow, dt, sp, onScreen) {
         const { vw, vh } = getSize();
         const isMob = vw < 768;
-        const cycleDur = reducedMotion ? 2.85 : 2.65;
-        const sweepDur = reducedMotion ? 1.55 : 1.40;
+        const cycleDur = reducedMotion ? 5.20 : 4.65;
+        const sweepDur = reducedMotion ? 3.40 : 2.95;
         const idleTimeoutMs = isTouchUser ? 1100 : 2800;
         let brushStrength = 0.0;
         const freshStroke = strokeNew;
@@ -451,11 +451,11 @@
               targetPx = ((choreoP.x / vw) - 0.5) * -10;
               targetPy = ((choreoP.y / vh) - 0.5) * -6;
 
-              stepSpring(180, 24.5, dt);
+              stepSpring(95, 18.5, dt);
 
               // Pinched entry/exit ends + sleek velocity-modulated ribbon thickness
               const endPinch = Math.pow(Math.sin(u * Math.PI), 0.36);
-              const horizSpeedFactor = 0.62 + 0.38 * Math.min(1.0, Math.abs(velX) / Math.max(vw * 0.85, 1));
+              const horizSpeedFactor = 0.62 + 0.38 * Math.min(1.0, Math.abs(velX) / Math.max(vw * 0.45, 1));
               brushStrength = 0.72 + 0.28 * Math.sin(u * Math.PI);
               const baseR = isMob ? (20 + 10 * horizSpeedFactor) : (50 + 22 * horizSpeedFactor);
               const pinchCurve = isMob ? (0.30 + 0.70 * endPinch) : (0.34 + 0.66 * endPinch);
@@ -463,7 +463,7 @@
               brushRadiusPx += (targetR - brushRadiusPx) * (1 - Math.exp(-14 * dt));
             }
           } else if (mode === 'user' && sp <= 0.08) {
-            stepSpring(240, 28.5, dt);
+            stepSpring(145, 22.5, dt);
 
             const moveDist = Math.hypot(headX - prevHeadX, headY - prevHeadY);
             const speedPxPerSec = moveDist / Math.max(dt, 0.004);
@@ -727,7 +727,7 @@
               r: st.brushRadiusPx,
               str: st.brushStrength,
               age: 0,
-              life: 1.35
+              life: 2.25
             });
           }
         }
@@ -742,8 +742,8 @@
             const pt = pts[i];
             pt.age += dt;
             if (pt.age < pt.life) {
-              const curlX = Math.cos(pt.y * 0.012 + time * 1.1) * 14;
-              const curlY = Math.sin(pt.x * 0.010 - time * 0.9) * 14;
+              const curlX = Math.cos(pt.y * 0.012 + time * 1.1) * 9;
+              const curlY = Math.sin(pt.x * 0.010 - time * 0.9) * 9;
               pt.x += (pt.vx * 0.14 + curlX) * dt;
               pt.y += (pt.vy * 0.14 + curlY) * dt;
               const vDecay = Math.exp(-3.0 * dt);
@@ -760,8 +760,8 @@
         }
         strokes.length = writeStrokeIdx;
 
-        // Enforce tight mobile vertex budget (<= 64 vertices total across all active strokes)
-        while (totalPts > 64 && strokes.length > 0) {
+        // Enforce tight mobile vertex budget (<= 76 vertices total across all active strokes)
+        while (totalPts > 76 && strokes.length > 0) {
           strokes[0].shift();
           totalPts--;
           if (strokes[0].length === 0) strokes.shift();
@@ -784,7 +784,7 @@
                 r: st.brushRadiusPx,
                 str: st.brushStrength,
                 age: 0,
-                life: 1.35
+                life: 2.25
               });
               renderStrokes[renderStrokes.length - 1] = copyStroke;
             }
@@ -985,7 +985,7 @@
           vec4 currS = texture2D(uPrev, vUv);
           vec2 localVel = (currS.gb - vec2(VEL_ZERO)) / 0.48;
           vec2 curl = curlField(vUv, uTime);
-          vec2 advUv = clamp(vUv - (localVel * 0.14 + curl * 0.022) * uDt, vec2(0.0015), vec2(0.9985));
+          vec2 advUv = clamp(vUv - (localVel * 0.10 + curl * 0.015) * uDt, vec2(0.0015), vec2(0.9985));
 
           vec2 stepUv = uTexel * 1.15;
           vec3 sC = texture2D(uPrev, advUv).rgb;
@@ -995,11 +995,11 @@
           vec3 sD = texture2D(uPrev, clamp(advUv - vec2(0.0, stepUv.y), vec2(0.001), vec2(0.999))).rgb;
           vec3 filt = sC * 0.80 + (sL + sR + sU + sD) * 0.05;
 
-          // 120Hz ProMotion-safe slow core decay so 3 parallel bands coexist cleanly (~1.35s)
-          float subFloor = filt.r < 0.14 ? 0.0042 : (uDt * 0.075);
-          prevDye = max(0.0, filt.r * exp(-uDt * 0.56) - subFloor);
+          // 120Hz ProMotion-safe slow core decay matching ~2.95s unhurried serpentine glide
+          float subFloor = filt.r < 0.14 ? 0.0042 : (uDt * 0.042);
+          prevDye = max(0.0, filt.r * exp(-uDt * 0.34) - subFloor);
           prevVel = (filt.gb - vec2(VEL_ZERO)) / 0.48;
-          prevVel *= exp(-uDt * 1.9);
+          prevVel *= exp(-uDt * 1.4);
           if (prevDye < 0.008 || length(prevVel) < 0.012) {
             prevVel = vec2(0.0);
           }
