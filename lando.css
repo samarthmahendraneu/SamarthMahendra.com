@@ -667,6 +667,8 @@ button:hover .btn-swap-inner,
 .home-hero {
   position: relative;
   min-height: 100vh;
+  min-height: 100svh;
+  min-height: 100dvh;
   background-color: var(--color--dark-green);
   z-index: 20;
   overflow: hidden;
@@ -675,6 +677,8 @@ button:hover .btn-swap-inner,
 .home-hero-sticky {
   position: relative;
   height: 100vh;
+  height: 100svh;
+  height: 100dvh;
   width: 100%;
   overflow: hidden;
   display: flex;
@@ -3107,7 +3111,7 @@ button:hover .btn-swap-inner,
 
   .hero-mobile-masthead {
     position: absolute;
-    top: 4.5rem;
+    top: clamp(4.5rem, 10.5dvh, 5.8rem);
     left: 50%;
     transform: translateX(-50%);
     z-index: 6;

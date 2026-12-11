@@ -162,6 +162,9 @@
 
     resize();
     window.addEventListener('resize', resize);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', resize);
+    }
 
     const resetTopoClock = () => {
       if (document.visibilityState === 'visible') lastNow = performance.now();
@@ -214,23 +217,49 @@
   /* ------------------------------------------------------------------------
      Shared Hero Sweep Choreography & Touch/Mouse Controller (WebGL + 2D)
      ------------------------------------------------------------------------ */
+  function getMobilePortH(vw, vh, imgAspect) {
+    const aspect = imgAspect || (4 / 3);
+    const widthCappedH = (vw * 1.62) / aspect;
+    return Math.max(0.60, Math.min(0.67, widthCappedH / Math.max(vh, 1)));
+  }
+
   function getChoreoPos(idx, u, vw, vh) {
     const isMob = vw < 768;
+    if (isMob) {
+      const portPx = getMobilePortH(vw, vh, 4 / 3) * vh;
+      const eyesY = vh - portPx * 0.56;
+      const collarY = vh - portPx * 0.27;
+      if (idx === 0) {
+        return {
+          x: vw * (0.14 + 0.72 * u),
+          y: eyesY + Math.sin(u * Math.PI * 1.45) * (portPx * 0.065)
+        };
+      }
+      if (idx === 1) {
+        return {
+          x: vw * (0.86 - 0.72 * u),
+          y: collarY - Math.sin(u * Math.PI * 1.35) * (portPx * 0.075)
+        };
+      }
+      const x = vw * (0.50 - 0.36 * Math.cos(u * Math.PI * 2.0));
+      const y = eyesY - portPx * 0.04 + u * (collarY - eyesY + portPx * 0.06);
+      return { x, y };
+    }
     if (idx === 0) {
       return {
         x: vw * (0.14 + 0.72 * u),
-        y: vh * (isMob ? 0.56 : 0.42) + Math.sin(u * Math.PI * 1.45) * (vh * 0.055)
+        y: vh * 0.42 + Math.sin(u * Math.PI * 1.45) * (vh * 0.055)
       };
     }
     if (idx === 1) {
       return {
         x: vw * (0.86 - 0.72 * u),
-        y: vh * (isMob ? 0.72 : 0.62) - Math.sin(u * Math.PI * 1.35) * (vh * 0.065)
+        y: vh * 0.62 - Math.sin(u * Math.PI * 1.35) * (vh * 0.065)
       };
     }
     return {
       x: vw * (0.50 - 0.36 * Math.cos(u * Math.PI * 2.0)),
-      y: vh * ((isMob ? 0.52 : 0.39) + u * 0.22)
+      y: vh * (0.39 + u * 0.22)
     };
   }
 
@@ -548,24 +577,20 @@
     }
 
     if (heroLocked) {
-      const gR = Math.max(8, (isMob ? 0.095 : 0.092) * vh * 0.96 + expandPx);
-      const cR = Math.max(8, (isMob ? 0.082 : 0.080) * vh * 0.96 + expandPx);
-      addCapsuleSubpath(
-        ctx,
-        vw * (isMob ? 0.14 : 0.24),
-        vh * (1 - (isMob ? 0.50 : 0.62)),
-        vw * (isMob ? 0.86 : 0.76),
-        vh * (1 - (isMob ? 0.44 : 0.56)),
-        gR
-      );
-      addCapsuleSubpath(
-        ctx,
-        vw * (isMob ? 0.82 : 0.74),
-        vh * (1 - (isMob ? 0.30 : 0.42)),
-        vw * (isMob ? 0.18 : 0.26),
-        vh * (1 - (isMob ? 0.23 : 0.33)),
-        cR
-      );
+      if (isMob) {
+        const portPx = getMobilePortH(vw, vh, 4 / 3) * vh;
+        const gR = Math.max(8, portPx * 0.135 + expandPx);
+        const cR = Math.max(8, portPx * 0.115 + expandPx);
+        const eyesY = vh - portPx * 0.57;
+        const collarY = vh - portPx * 0.28;
+        addCapsuleSubpath(ctx, vw * 0.14, eyesY, vw * 0.86, eyesY + portPx * 0.05, gR);
+        addCapsuleSubpath(ctx, vw * 0.82, collarY, vw * 0.18, collarY + portPx * 0.06, cR);
+      } else {
+        const gR = Math.max(8, 0.092 * vh * 0.96 + expandPx);
+        const cR = Math.max(8, 0.080 * vh * 0.96 + expandPx);
+        addCapsuleSubpath(ctx, vw * 0.24, vh * 0.38, vw * 0.76, vh * 0.44, gR);
+        addCapsuleSubpath(ctx, vw * 0.74, vh * 0.58, vw * 0.26, vh * 0.67, cR);
+      }
     }
   }
 
@@ -602,7 +627,7 @@
         ? baseImg.naturalWidth / baseImg.naturalHeight
         : 4 / 3;
       const isMob = vw < 768;
-      const basePortH = isMob ? 0.74 : 0.90;
+      const basePortH = isMob ? getMobilePortH(vw, vh, imgAspect) : 0.90;
       cacheW = basePortH * vh * imgAspect;
       cacheH = basePortH * vh;
       const pw = Math.max(1, Math.round(cacheW * dpr));
@@ -642,6 +667,9 @@
 
     resize();
     window.addEventListener('resize', resize);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', resize);
+    }
 
     baseImg.onload = () => {
       baseReady = true;
@@ -762,7 +790,7 @@
         const imgAspect = baseReady && baseImg.naturalHeight > 0
           ? baseImg.naturalWidth / baseImg.naturalHeight
           : 4 / 3;
-        const portH = st.isMob ? 0.74 : (0.90 - sp * 0.16);
+        const portH = st.isMob ? getMobilePortH(vw, vh, imgAspect) : (0.90 - sp * 0.16);
         const drawH = portH * vh;
         const drawW = drawH * imgAspect;
         const portBottom = (st.isMob ? 0.0 : sp * 0.14) - (st.smoothPy * 0.25) / vh;
@@ -1193,6 +1221,9 @@
 
     resize();
     window.addEventListener('resize', resize);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', resize);
+    }
 
     const ctrl = createHeroSweepController(canvas, () => ({ vw, vh }));
     let time = 0;
@@ -1280,7 +1311,7 @@
         const imgAspect = baseReady && baseImg.naturalHeight > 0
           ? baseImg.naturalWidth / baseImg.naturalHeight
           : 4 / 3;
-        const scaleFactor = st.isMob ? 0.74 : (0.90 - sp * 0.16);
+        const scaleFactor = st.isMob ? getMobilePortH(vw, vh, imgAspect) : (0.90 - sp * 0.16);
         const portH = scaleFactor;
         const portW = (portH * vh * imgAspect) / vw;
         const portLeft = 0.5 - portW * 0.5 + st.smoothPx / vw;
