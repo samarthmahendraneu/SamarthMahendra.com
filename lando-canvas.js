@@ -233,9 +233,12 @@
 
     if (idx === 0) {
       // 3-Band Visor Serpentine: edge-to-edge wind-tunnel passes across brow, goggles, and cheek
+      const topOff = isMob ? 0.095 : 0.13;
+      const spanV = isMob ? 0.210 : 0.30;
+      const waveV = isMob ? 0.014 : 0.016;
       return {
         x: vw * (0.50 - span * Math.cos(u * Math.PI * 3.0)),
-        y: (eyesY - refH * 0.095) + u * (refH * 0.210) + Math.sin(u * Math.PI * 3.0) * (refH * 0.014)
+        y: (eyesY - refH * topOff) + u * (refH * spanV) + Math.sin(u * Math.PI * 3.0) * (refH * waveV)
       };
     }
     if (idx === 1) {
@@ -277,7 +280,7 @@
     let smoothPy = 0;
     let targetPx = 0;
     let targetPy = 0;
-    let brushRadiusPx = initSize.vw < 768 ? 28 : 40;
+    let brushRadiusPx = initSize.vw < 768 ? 24 : 58;
 
     function snapHead(pt) {
       headX = pt.x;
@@ -454,8 +457,9 @@
               const endPinch = Math.pow(Math.sin(u * Math.PI), 0.36);
               const horizSpeedFactor = 0.62 + 0.38 * Math.min(1.0, Math.abs(velX) / Math.max(vw * 0.85, 1));
               brushStrength = 0.72 + 0.28 * Math.sin(u * Math.PI);
-              const baseR = isMob ? (20 + 10 * horizSpeedFactor) : (28 + 10 * horizSpeedFactor);
-              const targetR = baseR * (0.30 + 0.70 * endPinch);
+              const baseR = isMob ? (20 + 10 * horizSpeedFactor) : (50 + 22 * horizSpeedFactor);
+              const pinchCurve = isMob ? (0.30 + 0.70 * endPinch) : (0.34 + 0.66 * endPinch);
+              const targetR = baseR * pinchCurve;
               brushRadiusPx += (targetR - brushRadiusPx) * (1 - Math.exp(-14 * dt));
             }
           } else if (mode === 'user' && sp <= 0.08) {
@@ -468,7 +472,7 @@
               brushStrength = 1.0;
               const targetR = isMob
                 ? Math.max(18, Math.min(30, 19 + speedPxPerSec * 0.007))
-                : Math.max(24, Math.min(38, 25 + speedPxPerSec * 0.008));
+                : Math.max(46, Math.min(78, 48 + speedPxPerSec * 0.020));
               brushRadiusPx += (targetR - brushRadiusPx) * (1 - Math.exp(-14 * dt));
             }
           }
@@ -1008,7 +1012,7 @@
         float stamp = 0.0;
         if (uBrushStrength > 0.001) {
           float rSq = max(uRadius * uRadius, 1e-5);
-          float d2 = anisoBladeDistSq(vUv, uPrevPos, uCurrPos, uAspect, 2.6, 1.85);
+          float d2 = anisoBladeDistSq(vUv, uPrevPos, uCurrPos, uAspect, 2.4, 1.35);
           stamp = exp(-d2 / rSq) * uBrushStrength;
         }
 
@@ -1101,7 +1105,7 @@
           float fb = 0.0;
           if (uBrushStrength > 0.001) {
             float rSq = max(uRadius * uRadius * 1.4, 1e-5);
-            float d2 = anisoBladeDistSq(vUv, uPrevPos, uCurrPos, uAspect, 2.6, 1.85);
+            float d2 = anisoBladeDistSq(vUv, uPrevPos, uCurrPos, uAspect, 2.4, 1.35);
             fb = exp(-d2 / rSq) * uBrushStrength;
           }
           if (uLocked > 0.5) {
