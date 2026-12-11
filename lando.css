@@ -33,7 +33,8 @@
 
   /* Typography */
   --font-sans: 'Mona Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-serif: 'Instrument Serif', 'Cormorant Garamond', Georgia, serif;
+  --font-serif-display: 'Cinzel', 'Playfair Display', Georgia, serif;
+  --font-serif: 'Playfair Display', 'Cormorant Garamond', Georgia, serif;
   --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Dynamic Section Theme */
@@ -142,21 +143,21 @@ button {
 /* Typography Helpers */
 .font-mona-impact {
   font-family: var(--font-sans);
-  font-variation-settings: "wght" 700, "wdth" 88;
-  font-weight: 700;
+  font-variation-settings: "wght" 820, "wdth" 106;
+  font-weight: 800;
   line-height: 0.90;
-  letter-spacing: -0.04em;
+  letter-spacing: -0.035em;
   text-transform: uppercase;
 }
 
 .font-brier {
-  font-family: var(--font-serif);
-  font-weight: 400;
+  font-family: var(--font-serif-display);
+  font-weight: 600;
   font-style: normal;
-  line-height: 0.85;
-  letter-spacing: -0.02em;
+  line-height: 0.88;
+  letter-spacing: -0.01em;
   text-transform: uppercase;
-  font-size: 1.12em;
+  font-size: 0.98em;
   display: inline-block;
   vertical-align: baseline;
 }
@@ -346,18 +347,20 @@ button:hover .btn-swap-inner,
 }
 
 .nav-brand-top {
-  font-family: var(--font-serif);
-  font-size: 1.65rem;
-  line-height: 0.82;
-  letter-spacing: -0.02em;
+  font-family: var(--font-serif-display);
+  font-weight: 600;
+  font-size: 1.38rem;
+  line-height: 0.90;
+  letter-spacing: 0.01em;
   text-transform: uppercase;
 }
 
 .nav-brand-bottom {
   font-family: var(--font-sans);
-  font-variation-settings: "wght" 800, "wdth" 86;
-  font-size: 1.58rem;
-  line-height: 0.86;
+  font-variation-settings: "wght" 860, "wdth" 112;
+  font-weight: 800;
+  font-size: 1.24rem;
+  line-height: 0.90;
   letter-spacing: -0.04em;
   text-transform: uppercase;
 }
@@ -570,8 +573,8 @@ button:hover .btn-swap-inner,
   position: relative;
   display: inline-block;
   font-family: var(--font-sans);
-  font-variation-settings: "wght" 700, "wdth" 88;
-  font-size: clamp(2.8rem, 4.4vw, 4.6rem);
+  font-variation-settings: "wght" 820, "wdth" 104;
+  font-size: clamp(2.5rem, 4.0vw, 4.2rem);
   line-height: 0.96;
   letter-spacing: -0.04em;
   text-transform: uppercase;
@@ -722,8 +725,9 @@ button:hover .btn-swap-inner,
 }
 
 .hero-marquee-serif {
-  font-family: var(--font-serif);
-  font-size: clamp(4.4rem, 8.2vw, 8.8rem);
+  font-family: var(--font-serif-display);
+  font-weight: 600;
+  font-size: clamp(3.9rem, 7.2vw, 7.8rem);
   line-height: 0.90;
   letter-spacing: -0.02em;
   text-transform: uppercase;
@@ -732,8 +736,8 @@ button:hover .btn-swap-inner,
 
 .hero-marquee-sans {
   font-family: var(--font-sans);
-  font-variation-settings: "wght" 700, "wdth" 88;
-  font-size: clamp(4.1rem, 7.6vw, 8.2rem);
+  font-variation-settings: "wght" 820, "wdth" 106;
+  font-size: clamp(3.9rem, 7.2vw, 7.8rem);
   line-height: 0.90;
   letter-spacing: -0.04em;
   text-transform: uppercase;
@@ -1370,8 +1374,8 @@ button:hover .btn-swap-inner,
 }
 
 .split-heading {
-  font-size: clamp(2.85rem, 4.7vw, 5.1rem);
-  line-height: 0.86;
+  font-size: clamp(2.25rem, 3.65vw, 4.0rem);
+  line-height: 0.88;
   position: relative;
   margin-bottom: 1.35rem;
   white-space: nowrap;
@@ -1380,15 +1384,17 @@ button:hover .btn-swap-inner,
 
 .split-heading-top {
   display: block;
-  font-family: var(--font-serif);
-  font-weight: 400;
-  font-size: 1.05em;
+  font-family: var(--font-serif-display);
+  font-weight: 500;
+  font-size: 0.96em;
+  letter-spacing: -0.01em;
 }
 
 .split-heading-bottom {
   display: block;
   font-family: var(--font-sans);
-  font-variation-settings: "wght" 700, "wdth" 88;
+  font-variation-settings: "wght" 850, "wdth" 108;
+  font-weight: 800;
   white-space: nowrap;
 }
 
@@ -3133,22 +3139,25 @@ button:hover .btn-swap-inner,
   .hero-mobile-wordmark {
     display: flex;
     align-items: baseline;
-    gap: 0.35rem;
+    gap: 0.4rem;
     line-height: 0.9;
     margin-bottom: 0.35rem;
+    white-space: nowrap;
   }
 
   .hero-mobile-wordmark .serif {
-    font-family: var(--font-serif);
-    font-size: 2.2rem;
+    font-family: var(--font-serif-display);
+    font-weight: 600;
+    font-size: clamp(1.26rem, 4.45vw, 1.66rem);
     text-transform: uppercase;
-    letter-spacing: -0.02em;
+    letter-spacing: 0.01em;
   }
 
   .hero-mobile-wordmark .sans {
     font-family: var(--font-sans);
-    font-variation-settings: "wght" 800, "wdth" 86;
-    font-size: 2.05rem;
+    font-variation-settings: "wght" 860, "wdth" 108;
+    font-weight: 800;
+    font-size: clamp(1.18rem, 4.15vw, 1.56rem);
     text-transform: uppercase;
     letter-spacing: -0.04em;
   }

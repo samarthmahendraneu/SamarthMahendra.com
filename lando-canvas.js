@@ -215,7 +215,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     Shared Hero Sweep Choreography & Touch/Mouse Controller (WebGL + 2D)
+     Shared Hero Sweep Choreography & Spring-Damper Controller (WebGL + 2D)
      ------------------------------------------------------------------------ */
   function getMobilePortH(vw, vh, imgAspect) {
     const aspect = imgAspect || (4 / 3);
@@ -225,41 +225,30 @@
 
   function getChoreoPos(idx, u, vw, vh) {
     const isMob = vw < 768;
-    if (isMob) {
-      const portPx = getMobilePortH(vw, vh, 4 / 3) * vh;
-      const eyesY = vh - portPx * 0.56;
-      const collarY = vh - portPx * 0.27;
-      if (idx === 0) {
-        return {
-          x: vw * (0.14 + 0.72 * u),
-          y: eyesY + Math.sin(u * Math.PI * 1.45) * (portPx * 0.065)
-        };
-      }
-      if (idx === 1) {
-        return {
-          x: vw * (0.86 - 0.72 * u),
-          y: collarY - Math.sin(u * Math.PI * 1.35) * (portPx * 0.075)
-        };
-      }
-      const x = vw * (0.50 - 0.36 * Math.cos(u * Math.PI * 2.0));
-      const y = eyesY - portPx * 0.04 + u * (collarY - eyesY + portPx * 0.06);
-      return { x, y };
-    }
+    const portPx = isMob ? getMobilePortH(vw, vh, 4 / 3) * vh : vh;
+    const refH = portPx;
+    const eyesY = isMob ? (vh - portPx * 0.56) : (vh * 0.42);
+    const collarY = isMob ? (vh - portPx * 0.27) : (vh * 0.61);
+    const span = isMob ? 0.54 : 0.56;
+
     if (idx === 0) {
+      // 3-Band Visor Serpentine: edge-to-edge wind-tunnel passes across brow, goggles, and cheek
       return {
-        x: vw * (0.14 + 0.72 * u),
-        y: vh * 0.42 + Math.sin(u * Math.PI * 1.45) * (vh * 0.055)
+        x: vw * (0.50 - span * Math.cos(u * Math.PI * 3.0)),
+        y: (eyesY - refH * 0.095) + u * (refH * 0.210) + Math.sin(u * Math.PI * 3.0) * (refH * 0.014)
       };
     }
     if (idx === 1) {
+      // 2-Band Folded Goggle-to-Collar S-Flow
       return {
-        x: vw * (0.86 - 0.72 * u),
-        y: vh * 0.62 - Math.sin(u * Math.PI * 1.35) * (vh * 0.065)
+        x: vw * (0.50 + span * Math.cos(u * Math.PI * 2.0)),
+        y: (eyesY - refH * 0.03) + u * (collarY - eyesY + refH * 0.04) + Math.sin(u * Math.PI * 2.0) * (refH * 0.022)
       };
     }
+    // idx === 2: Aerodynamic Crossing Wave across goggles & lower face
     return {
-      x: vw * (0.50 - 0.36 * Math.cos(u * Math.PI * 2.0)),
-      y: vh * (0.39 + u * 0.22)
+      x: vw * (0.50 - span * Math.cos(u * Math.PI * 2.5)),
+      y: (eyesY - refH * 0.05) + u * (collarY - eyesY + refH * 0.02) + Math.sin(u * Math.PI * 2.5) * (refH * 0.020)
     };
   }
 
@@ -270,6 +259,7 @@
     let isTouchUser = false;
     let cycleT = 0.0;
     let cycleIdx = 0;
+    let strokeNew = true;
 
     const initSize = getSize();
     const p0 = getChoreoPos(0, 0, initSize.vw, initSize.vh);
@@ -277,13 +267,31 @@
     let headY = p0.y;
     let prevHeadX = p0.x;
     let prevHeadY = p0.y;
+    let velX = 0;
+    let velY = 0;
+    let prevVelX = 0;
+    let prevVelY = 0;
     let targetX = p0.x;
     let targetY = p0.y;
     let smoothPx = 0;
     let smoothPy = 0;
     let targetPx = 0;
     let targetPy = 0;
-    let brushRadiusPx = initSize.vw < 768 ? 76 : 90;
+    let brushRadiusPx = initSize.vw < 768 ? 28 : 40;
+
+    function snapHead(pt) {
+      headX = pt.x;
+      headY = pt.y;
+      prevHeadX = pt.x;
+      prevHeadY = pt.y;
+      targetX = pt.x;
+      targetY = pt.y;
+      velX = 0;
+      velY = 0;
+      prevVelX = 0;
+      prevVelY = 0;
+      strokeNew = true;
+    }
 
     window.toggleHeroLock = function () {
       heroLocked = !heroLocked;
@@ -292,6 +300,7 @@
       } else {
         mode = 'auto';
         cycleT = 0;
+        strokeNew = true;
       }
       return heroLocked;
     };
@@ -302,13 +311,7 @@
       mode = 'auto';
       cycleIdx = 0;
       cycleT = 0.0;
-      const startP = getChoreoPos(0, 0, vw, vh);
-      headX = startP.x;
-      headY = startP.y;
-      prevHeadX = startP.x;
-      prevHeadY = startP.y;
-      targetX = startP.x;
-      targetY = startP.y;
+      snapHead(getChoreoPos(0, 0, vw, vh));
     };
 
     function activateUserTarget(clientX, clientY, fromTouch) {
@@ -327,15 +330,12 @@
       targetPy = ((y / vh) - 0.5) * -8;
 
       if (mode !== 'user') {
-        headX = x;
-        headY = y;
-        prevHeadX = x;
-        prevHeadY = y;
+        snapHead({ x, y });
         mode = 'user';
+      } else {
+        targetX = x;
+        targetY = y;
       }
-
-      targetX = x;
-      targetY = y;
     }
 
     window.addEventListener('pointermove', (e) => {
@@ -391,14 +391,34 @@
       targetPy = 0;
     });
 
+    function stepSpring(stiffness, damping, dt) {
+      prevHeadX = headX;
+      prevHeadY = headY;
+      prevVelX = velX;
+      prevVelY = velY;
+
+      const subSteps = 2;
+      const h = dt / subSteps;
+      for (let s = 0; s < subSteps; s++) {
+        const ax = (targetX - headX) * stiffness - velX * damping;
+        const ay = (targetY - headY) * stiffness - velY * damping;
+        velX += ax * h;
+        velY += ay * h;
+        headX += velX * h;
+        headY += velY * h;
+      }
+    }
+
     return {
       step(wallNow, dt, sp, onScreen) {
         const { vw, vh } = getSize();
         const isMob = vw < 768;
-        const cycleDur = reducedMotion ? 3.6 : (isMob ? 2.6 : 3.5);
-        const sweepDur = reducedMotion ? 1.7 : (isMob ? 1.55 : 1.45);
+        const cycleDur = reducedMotion ? 2.85 : 2.65;
+        const sweepDur = reducedMotion ? 1.55 : 1.40;
         const idleTimeoutMs = isTouchUser ? 1100 : 2800;
         let brushStrength = 0.0;
+        const freshStroke = strokeNew;
+        strokeNew = false;
 
         if (onScreen) {
           if (mode === 'user' && !heroLocked && wallNow - lastUserMoveAt > idleTimeoutMs) {
@@ -406,13 +426,7 @@
             isTouchUser = false;
             cycleIdx = (cycleIdx + 1) % 3;
             cycleT = 0.0;
-            const restartP = getChoreoPos(cycleIdx, 0, vw, vh);
-            headX = restartP.x;
-            headY = restartP.y;
-            prevHeadX = restartP.x;
-            prevHeadY = restartP.y;
-            targetX = restartP.x;
-            targetY = restartP.y;
+            snapHead(getChoreoPos(cycleIdx, 0, vw, vh));
           }
 
           if (mode === 'auto' && sp <= 0.08) {
@@ -421,19 +435,9 @@
             if (cycleT >= cycleDur) {
               cycleT = 0.0;
               cycleIdx = (cycleIdx + 1) % 3;
-              const np = getChoreoPos(cycleIdx, 0, vw, vh);
-              headX = np.x;
-              headY = np.y;
-              prevHeadX = np.x;
-              prevHeadY = np.y;
-              targetX = np.x;
-              targetY = np.y;
+              snapHead(getChoreoPos(cycleIdx, 0, vw, vh));
             } else if (prevCycleT === 0 && cycleT > 0) {
-              const np = getChoreoPos(cycleIdx, 0, vw, vh);
-              headX = np.x;
-              headY = np.y;
-              prevHeadX = np.x;
-              prevHeadY = np.y;
+              snapHead(getChoreoPos(cycleIdx, 0, vw, vh));
             }
 
             if (cycleT <= sweepDur) {
@@ -444,32 +448,28 @@
               targetPx = ((choreoP.x / vw) - 0.5) * -10;
               targetPy = ((choreoP.y / vh) - 0.5) * -6;
 
-              prevHeadX = headX;
-              prevHeadY = headY;
-              const ease = 1 - Math.exp(-18 * dt);
-              headX += (targetX - headX) * ease;
-              headY += (targetY - headY) * ease;
+              stepSpring(180, 24.5, dt);
 
-              brushStrength = 0.65 + 0.35 * Math.sin(u * Math.PI);
-              const targetR = isMob ? 76 : 88;
-              brushRadiusPx += (targetR - brushRadiusPx) * (1 - Math.exp(-10 * dt));
+              // Pinched entry/exit ends + sleek velocity-modulated ribbon thickness
+              const endPinch = Math.pow(Math.sin(u * Math.PI), 0.36);
+              const horizSpeedFactor = 0.62 + 0.38 * Math.min(1.0, Math.abs(velX) / Math.max(vw * 0.85, 1));
+              brushStrength = 0.72 + 0.28 * Math.sin(u * Math.PI);
+              const baseR = isMob ? (20 + 10 * horizSpeedFactor) : (28 + 10 * horizSpeedFactor);
+              const targetR = baseR * (0.30 + 0.70 * endPinch);
+              brushRadiusPx += (targetR - brushRadiusPx) * (1 - Math.exp(-14 * dt));
             }
           } else if (mode === 'user' && sp <= 0.08) {
-            prevHeadX = headX;
-            prevHeadY = headY;
-            const ease = 1 - Math.exp(-22 * dt);
-            headX += (targetX - headX) * ease;
-            headY += (targetY - headY) * ease;
+            stepSpring(240, 28.5, dt);
 
             const moveDist = Math.hypot(headX - prevHeadX, headY - prevHeadY);
-            const speedPxPerSec = moveDist / dt;
-            const movingNow = (wallNow - lastUserMoveAt < 120) || moveDist > 1.2;
+            const speedPxPerSec = moveDist / Math.max(dt, 0.004);
+            const movingNow = (wallNow - lastUserMoveAt < 140) || moveDist > 0.85;
             if (movingNow) {
               brushStrength = 1.0;
               const targetR = isMob
-                ? Math.max(66, Math.min(96, 68 + speedPxPerSec * 0.018))
-                : Math.max(84, Math.min(122, 86 + speedPxPerSec * 0.024));
-              brushRadiusPx += (targetR - brushRadiusPx) * (1 - Math.exp(-12 * dt));
+                ? Math.max(18, Math.min(30, 19 + speedPxPerSec * 0.007))
+                : Math.max(24, Math.min(38, 25 + speedPxPerSec * 0.008));
+              brushRadiusPx += (targetR - brushRadiusPx) * (1 - Math.exp(-14 * dt));
             }
           }
 
@@ -483,12 +483,17 @@
           headY,
           prevHeadX,
           prevHeadY,
+          velX,
+          velY,
+          prevVelX,
+          prevVelY,
           brushRadiusPx,
           brushStrength,
           smoothPx,
           smoothPy,
           heroLocked,
-          isMob
+          isMob,
+          strokeNew: freshStroke
         };
       }
     };
@@ -497,36 +502,17 @@
   /* ------------------------------------------------------------------------
      2A. Hardware ctx.clip() Zero-Offscreen-Blit 2D Liquid-Ribbon Renderer
      ------------------------------------------------------------------------ */
-  function addCapsuleSubpath(ctx, x1, y1, x2, y2, radius) {
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const len = Math.hypot(dx, dy);
-    if (len < 1e-3) {
-      ctx.moveTo(x1 + radius, y1);
-      ctx.arc(x1, y1, radius, 0, Math.PI * 2);
-      return;
-    }
-    const theta = Math.atan2(dy, dx);
-    ctx.arc(x1, y1, radius, theta + Math.PI * 0.5, theta - Math.PI * 0.5, false);
-    ctx.arc(x2, y2, radius, theta - Math.PI * 0.5, theta + Math.PI * 0.5, false);
-    ctx.closePath();
-  }
-
-  function traceRibbonPath(ctx, pts, expandPx, time, heroLocked, isMob, vw, vh) {
+  function traceFluidStrokes(ctx, strokes, expandPx, time, heroLocked, isMob, vw, vh) {
     ctx.beginPath();
 
-    const n = pts.length;
-    if (n === 1) {
-      const k0 = pts[0].age / pts[0].life;
-      const r0 = Math.max(4, pts[0].r * Math.pow(Math.max(0, 1 - k0), 0.72) * pts[0].str + expandPx);
-      ctx.arc(pts[0].x, pts[0].y, r0, 0, Math.PI * 2);
-    } else if (n >= 2) {
+    for (let s = 0; s < strokes.length; s++) {
+      const pts = strokes[s];
+      const n = pts.length;
+      if (n < 2) continue;
+
       const left = new Array(n);
       const right = new Array(n);
-      let headR = 4;
-      let tailR = 4;
-      let headAngle = 0;
-      let tailAngle = 0;
+      const radScale = isMob ? 0.50 : 0.65;
 
       for (let i = 0; i < n; i++) {
         const pt = pts[i];
@@ -541,55 +527,58 @@
         const ny = tx;
 
         const k = pt.age / pt.life;
-        const env = Math.pow(Math.max(0, 1 - k), 0.72) * pt.str;
-        const wobble = 1 + 0.075 * Math.sin(time * 2.4 + i * 0.55);
-        const rad = Math.max(3, (pt.r * env + expandPx) * wobble);
+        const t = i / (n - 1);
+        const env = Math.pow(Math.max(0, 1 - k), 0.76) * pt.str;
+        const tipTaper = Math.pow(Math.sin(t * Math.PI), 0.34);
+        const wobble = 1 + 0.055 * Math.sin(time * 2.2 + i * 0.45 + s * 1.7);
+        const rad = Math.max(0, (pt.r * radScale * env * tipTaper + expandPx * tipTaper) * wobble);
 
-        if (i === 0) {
-          tailR = rad;
-          tailAngle = Math.atan2(ty, tx);
-        }
-        if (i === n - 1) {
-          headR = rad;
-          headAngle = Math.atan2(ty, tx);
-        }
         left[i] = { x: pt.x + nx * rad, y: pt.y + ny * rad };
         right[i] = { x: pt.x - nx * rad, y: pt.y - ny * rad };
       }
 
-      ctx.moveTo(left[0].x, left[0].y);
+      // Razor-pointed tail at pts[0] -> smooth quadratic spline -> pointed head at pts[n - 1]
+      ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < n - 1; i++) {
         const mx = (left[i].x + left[i + 1].x) * 0.5;
         const my = (left[i].y + left[i + 1].y) * 0.5;
         ctx.quadraticCurveTo(left[i].x, left[i].y, mx, my);
       }
-      ctx.lineTo(left[n - 1].x, left[n - 1].y);
-      ctx.arc(pts[n - 1].x, pts[n - 1].y, headR, headAngle + Math.PI * 0.5, headAngle - Math.PI * 0.5, true);
+      ctx.quadraticCurveTo(left[n - 1].x, left[n - 1].y, pts[n - 1].x, pts[n - 1].y);
 
       for (let i = n - 2; i >= 1; i--) {
         const mx = (right[i].x + right[i - 1].x) * 0.5;
         const my = (right[i].y + right[i - 1].y) * 0.5;
         ctx.quadraticCurveTo(right[i].x, right[i].y, mx, my);
       }
-      ctx.lineTo(right[0].x, right[0].y);
-      ctx.arc(pts[0].x, pts[0].y, tailR, tailAngle - Math.PI * 0.5, tailAngle + Math.PI * 0.5, true);
+      ctx.quadraticCurveTo(right[0].x, right[0].y, pts[0].x, pts[0].y);
       ctx.closePath();
     }
 
     if (heroLocked) {
-      if (isMob) {
-        const portPx = getMobilePortH(vw, vh, 4 / 3) * vh;
-        const gR = Math.max(8, portPx * 0.135 + expandPx);
-        const cR = Math.max(8, portPx * 0.115 + expandPx);
-        const eyesY = vh - portPx * 0.57;
-        const collarY = vh - portPx * 0.28;
-        addCapsuleSubpath(ctx, vw * 0.14, eyesY, vw * 0.86, eyesY + portPx * 0.05, gR);
-        addCapsuleSubpath(ctx, vw * 0.82, collarY, vw * 0.18, collarY + portPx * 0.06, cR);
-      } else {
-        const gR = Math.max(8, 0.092 * vh * 0.96 + expandPx);
-        const cR = Math.max(8, 0.080 * vh * 0.96 + expandPx);
-        addCapsuleSubpath(ctx, vw * 0.24, vh * 0.38, vw * 0.76, vh * 0.44, gR);
-        addCapsuleSubpath(ctx, vw * 0.74, vh * 0.58, vw * 0.26, vh * 0.67, cR);
+      const portPx = isMob ? getMobilePortH(vw, vh, 4 / 3) * vh : vh;
+      const b1y0 = isMob ? (vh - portPx * 0.60) : (vh * 0.36);
+      const b1y1 = isMob ? (vh - portPx * 0.53) : (vh * 0.42);
+      const b2y0 = isMob ? (vh - portPx * 0.46) : (vh * 0.47);
+      const b2y1 = isMob ? (vh - portPx * 0.38) : (vh * 0.53);
+      const b3y0 = isMob ? (vh - portPx * 0.29) : (vh * 0.59);
+      const b3y1 = isMob ? (vh - portPx * 0.22) : (vh * 0.65);
+      const halfThick1 = (isMob ? 13 : 24) + expandPx * 0.5;
+      const halfThick2 = (isMob ? 11 : 21) + expandPx * 0.5;
+
+      const lockedBands = [
+        [vw * 0.08, b1y0, vw * 0.92, b1y1, halfThick1],
+        [vw * 0.90, b2y0, vw * 0.12, b2y1, halfThick2],
+        [vw * 0.16, b3y0, vw * 0.84, b3y1, halfThick2]
+      ];
+      for (let b = 0; b < lockedBands.length; b++) {
+        const [ax, ay, bx, by, ht] = lockedBands[b];
+        const mx = (ax + bx) * 0.5;
+        const my = (ay + by) * 0.5;
+        ctx.moveTo(ax, ay);
+        ctx.quadraticCurveTo(mx, my - ht, bx, by);
+        ctx.quadraticCurveTo(mx, my + ht, ax, ay);
+        ctx.closePath();
       }
     }
   }
@@ -650,10 +639,9 @@
     }
 
     function resize() {
-      const rect = canvas.getBoundingClientRect();
       dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      vw = Math.max(320, rect.width || window.innerWidth);
-      vh = Math.max(420, rect.height || window.innerHeight);
+      vw = Math.max(320, canvas.clientWidth || window.innerWidth);
+      vh = Math.max(420, canvas.clientHeight || window.innerHeight);
       const pw = Math.round(vw * dpr);
       const ph = Math.round(vh * dpr);
       canvas.width = pw;
@@ -691,7 +679,7 @@
     }
 
     const ctrl = createHeroSweepController(canvas, () => ({ vw, vh }));
-    const spine = [];
+    const strokes = [];
     let time = 0;
     let lastNow = performance.now();
     let lastBgAt = -1000;
@@ -716,42 +704,86 @@
 
       if (onScreen) {
         if (st.brushStrength > 0.001 && sp <= 0.08) {
-          const prevPt = spine.length ? spine[spine.length - 1] : null;
-          if (!prevPt || Math.hypot(st.headX - prevPt.x, st.headY - prevPt.y) >= 4) {
-            spine.push({
+          let activeStroke = strokes.length ? strokes[strokes.length - 1] : null;
+          const lastPt = activeStroke && activeStroke.length ? activeStroke[activeStroke.length - 1] : null;
+          const jumpDist = lastPt ? Math.hypot(st.headX - lastPt.x, st.headY - lastPt.y) : 9999;
+
+          if (!activeStroke || st.strokeNew || jumpDist > 90) {
+            activeStroke = [];
+            strokes.push(activeStroke);
+            if (strokes.length > 4) strokes.shift();
+          }
+
+          if (!lastPt || st.strokeNew || jumpDist >= 12) {
+            activeStroke.push({
               x: st.headX,
               y: st.headY,
+              vx: st.velX,
+              vy: st.velY,
               r: st.brushRadiusPx,
               str: st.brushStrength,
               age: 0,
-              life: 0.64
+              life: 1.35
             });
-            if (spine.length > 26) spine.shift();
           }
         }
 
-        let writeIdx = 0;
-        for (let i = 0; i < spine.length; i++) {
-          const pt = spine[i];
-          pt.age += dt;
-          if (pt.age < pt.life) spine[writeIdx++] = pt;
+        // Advect vertices with subtle fluid curl + velocity decay, and prune expired segments
+        let totalPts = 0;
+        let writeStrokeIdx = 0;
+        for (let s = 0; s < strokes.length; s++) {
+          const pts = strokes[s];
+          let writePtIdx = 0;
+          for (let i = 0; i < pts.length; i++) {
+            const pt = pts[i];
+            pt.age += dt;
+            if (pt.age < pt.life) {
+              const curlX = Math.cos(pt.y * 0.012 + time * 1.1) * 14;
+              const curlY = Math.sin(pt.x * 0.010 - time * 0.9) * 14;
+              pt.x += (pt.vx * 0.14 + curlX) * dt;
+              pt.y += (pt.vy * 0.14 + curlY) * dt;
+              const vDecay = Math.exp(-3.0 * dt);
+              pt.vx *= vDecay;
+              pt.vy *= vDecay;
+              pts[writePtIdx++] = pt;
+            }
+          }
+          pts.length = writePtIdx;
+          if (pts.length > 0) {
+            strokes[writeStrokeIdx++] = pts;
+            totalPts += pts.length;
+          }
         }
-        spine.length = writeIdx;
+        strokes.length = writeStrokeIdx;
 
-        // Build effective render spine including current live head for sub-pixel smoothness
-        let renderPts = spine;
-        if (st.brushStrength > 0.001 && sp <= 0.08 && spine.length > 0) {
-          const tip = spine[spine.length - 1];
-          if (Math.hypot(st.headX - tip.x, st.headY - tip.y) > 0.5) {
-            renderPts = spine.slice();
-            renderPts.push({
-              x: st.headX,
-              y: st.headY,
-              r: st.brushRadiusPx,
-              str: st.brushStrength,
-              age: 0,
-              life: 0.64
-            });
+        // Enforce tight mobile vertex budget (<= 64 vertices total across all active strokes)
+        while (totalPts > 64 && strokes.length > 0) {
+          strokes[0].shift();
+          totalPts--;
+          if (strokes[0].length === 0) strokes.shift();
+        }
+
+        // Append live head point for zero-lag sub-pixel fluidity
+        let renderStrokes = strokes;
+        if (st.brushStrength > 0.001 && sp <= 0.08 && strokes.length > 0) {
+          const curStroke = strokes[strokes.length - 1];
+          if (curStroke.length > 0) {
+            const tip = curStroke[curStroke.length - 1];
+            if (Math.hypot(st.headX - tip.x, st.headY - tip.y) > 0.5) {
+              renderStrokes = strokes.slice();
+              const copyStroke = curStroke.slice();
+              copyStroke.push({
+                x: st.headX,
+                y: st.headY,
+                vx: st.velX,
+                vy: st.velY,
+                r: st.brushRadiusPx,
+                str: st.brushStrength,
+                age: 0,
+                life: 1.35
+              });
+              renderStrokes[renderStrokes.length - 1] = copyStroke;
+            }
           }
         }
 
@@ -775,13 +807,17 @@
         // Blit 1: Cached contour backdrop
         ctx.drawImage(bgCache, 0, 0, vw, vh);
 
-        const hasRibbon = (renderPts.length > 0 || st.heroLocked) && interactiveAlpha > 0.01;
+        let hasLiveSeg = false;
+        for (let s = 0; s < renderStrokes.length; s++) {
+          if (renderStrokes[s].length >= 2) { hasLiveSeg = true; break; }
+        }
+        const hasRibbon = (hasLiveSeg || st.heroLocked) && interactiveAlpha > 0.01;
 
-        // Draw Call 2: Single smooth closed slipstream polygon behind portrait
+        // Draw Call 2: Sleek tapered warm-grey slipstream polygons behind portrait
         if (hasRibbon) {
           ctx.save();
-          traceRibbonPath(ctx, renderPts, 14, time, st.heroLocked, st.isMob, vw, vh);
-          ctx.fillStyle = `rgba(227, 228, 221, ${(0.82 * interactiveAlpha).toFixed(3)})`;
+          traceFluidStrokes(ctx, renderStrokes, 11, time, st.heroLocked, st.isMob, vw, vh);
+          ctx.fillStyle = `rgba(229, 230, 223, ${(0.78 * interactiveAlpha).toFixed(3)})`;
           ctx.fill();
           ctx.restore();
         }
@@ -805,7 +841,7 @@
         // Draw Call 4: Hardware ctx.clip() + 1:1 pre-scaled overlay portrait (zero offscreen blits)
         if (hasRibbon && overReady && overCache.width > 0) {
           ctx.save();
-          traceRibbonPath(ctx, renderPts, 0, time, st.heroLocked, st.isMob, vw, vh);
+          traceFluidStrokes(ctx, renderStrokes, 0, time, st.heroLocked, st.isMob, vw, vh);
           ctx.clip();
           if (interactiveAlpha < 0.99) ctx.globalAlpha = interactiveAlpha;
           ctx.drawImage(overCache, drawX, drawY, drawW, drawH);
@@ -821,7 +857,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     2B. 1:1 Lando Norris WebGL Ping-Pong Liquid Metaball & Contour Hero Engine
+     2B. 1:1 Lando Norris WebGL Ping-Pong Fluid Dye + Advection Hero Engine
      ------------------------------------------------------------------------ */
   function initHeroRibbonReveal() {
     const canvas = document.getElementById('hero-reveal-canvas');
@@ -874,27 +910,37 @@
       #endif
     `;
 
-    const CAPSULE_GLSL = `
-      float capsuleDistSq(vec2 uv, vec2 a, vec2 b, float aspect) {
-        vec2 pa = vec2((uv.x - a.x) * aspect / 1.38, uv.y - a.y);
-        vec2 ba = vec2((b.x - a.x) * aspect / 1.38, b.y - a.y);
-        float denom = max(dot(ba, ba), 1e-6);
-        float h = clamp(dot(pa, ba) / denom, 0.0, 1.0);
-        vec2 d = pa - ba * h;
-        return dot(d, d);
+    const ANISO_GLSL = `
+      const float VEL_ZERO = 128.0 / 255.0;
+
+      float anisoBladeDistSq(vec2 uv, vec2 a, vec2 b, float aspect, float stretch, float perpScale) {
+        vec2 p = vec2((uv.x - a.x) * aspect, uv.y - a.y);
+        vec2 ba = vec2((b.x - a.x) * aspect, b.y - a.y);
+        float segLen = length(ba);
+        vec2 dir = segLen > 1e-5 ? (ba / segLen) : vec2(1.0, 0.0);
+        vec2 nrm = vec2(-dir.y, dir.x);
+        float h = segLen > 1e-5 ? clamp(dot(p, dir) / segLen, 0.0, 1.0) : 0.0;
+        vec2 q = p - dir * (h * segLen);
+        float para = dot(q, dir) / max(stretch, 1.0);
+        float perp = dot(q, nrm) * perpScale;
+        return para * para + perp * perp;
       }
 
       float lockedMaskStamp(vec2 uv, float aspect, float isMob) {
-        float lr = isMob > 0.5 ? 0.095 : 0.092;
+        float lr = isMob > 0.5 ? 0.044 : 0.046;
         float lrSq = lr * lr;
-        vec2 gA = vec2(isMob > 0.5 ? 0.14 : 0.24, isMob > 0.5 ? 0.50 : 0.62);
-        vec2 gB = vec2(isMob > 0.5 ? 0.86 : 0.76, isMob > 0.5 ? 0.44 : 0.56);
-        float dg = capsuleDistSq(uv, gA, gB, aspect);
-        float cR = isMob > 0.5 ? 0.082 : 0.080;
-        vec2 cA = vec2(isMob > 0.5 ? 0.82 : 0.74, isMob > 0.5 ? 0.30 : 0.42);
-        vec2 cB = vec2(isMob > 0.5 ? 0.18 : 0.26, isMob > 0.5 ? 0.23 : 0.33);
-        float dc = capsuleDistSq(uv, cA, cB, aspect);
-        return max(exp(-dg / lrSq), exp(-dc / (cR * cR)));
+        float cR = isMob > 0.5 ? 0.040 : 0.042;
+        float cRSq = cR * cR;
+        vec2 b1A = vec2(0.08, isMob > 0.5 ? 0.56 : 0.63);
+        vec2 b1B = vec2(0.92, isMob > 0.5 ? 0.50 : 0.57);
+        vec2 b2A = vec2(0.90, isMob > 0.5 ? 0.43 : 0.51);
+        vec2 b2B = vec2(0.12, isMob > 0.5 ? 0.36 : 0.45);
+        vec2 b3A = vec2(0.18, isMob > 0.5 ? 0.28 : 0.37);
+        vec2 b3B = vec2(0.84, isMob > 0.5 ? 0.22 : 0.31);
+        float d1 = exp(-anisoBladeDistSq(uv, b1A, b1B, aspect, 2.2, 1.48) / lrSq);
+        float d2 = exp(-anisoBladeDistSq(uv, b2A, b2B, aspect, 2.2, 1.48) / cRSq);
+        float d3 = exp(-anisoBladeDistSq(uv, b3A, b3B, aspect, 2.2, 1.48) / cRSq);
+        return max(d1, max(d2, d3));
       }
     `;
 
@@ -903,32 +949,66 @@
 
       uniform sampler2D uPrev;
       uniform float uDt;
+      uniform float uApplyFlow;
       uniform float uTime;
       uniform float uAspect;
       uniform vec2 uPrevPos;
       uniform vec2 uCurrPos;
+      uniform vec2 uStrokeVel;
       uniform float uRadius;
       uniform float uBrushStrength;
       uniform float uLocked;
       uniform float uIsMob;
+      uniform vec2 uTexel;
 
-      ${CAPSULE_GLSL}
+      ${ANISO_GLSL}
+
+      vec2 curlField(vec2 p, float t) {
+        float dpsi_dx = 0.65 * 5.2 * cos(p.x * 5.2 + t * 0.72) * cos(p.y * 4.6 - t * 0.58)
+                      + 0.35 * 10.4 * cos(p.x * 10.4 - p.y * 8.8 + t * 1.15);
+        float dpsi_dy = -0.65 * 4.6 * sin(p.x * 5.2 + t * 0.72) * sin(p.y * 4.6 - t * 0.58)
+                      - 0.35 * 8.8 * cos(p.x * 10.4 - p.y * 8.8 + t * 1.15);
+        vec2 c = vec2(dpsi_dy, -dpsi_dx);
+        float mag = length(c);
+        return mag > 1e-4 ? (c / max(mag, 3.5)) : vec2(0.0);
+      }
 
       void main() {
-        // Subtle curl advection so trails breathe & organically round into teardrops as they decay
-        vec2 flow = vec2(
-          cos(vUv.y * 7.2 + uTime * 0.9),
-          sin(vUv.x * 6.4 - uTime * 0.75)
-        );
-        vec2 advUv = clamp(vUv - flow * uDt * 0.015, 0.001, 0.999);
-        float prev = texture2D(uPrev, advUv).r;
-        // Subtractive floor avoids 8-bit quantization stalling at 120Hz ProMotion refresh rates
-        prev = max(0.0, prev * exp(-uDt * 1.55) - max(uDt * 0.14, 0.0045));
+        float prevDye = 0.0;
+        vec2 prevVel = vec2(0.0);
+
+        if (uApplyFlow > 0.5) {
+          vec4 currS = texture2D(uPrev, vUv);
+          vec2 localVel = (currS.gb - vec2(VEL_ZERO)) / 0.48;
+          vec2 curl = curlField(vUv, uTime);
+          vec2 advUv = clamp(vUv - (localVel * 0.14 + curl * 0.022) * uDt, vec2(0.0015), vec2(0.9985));
+
+          vec2 stepUv = uTexel * 1.15;
+          vec3 sC = texture2D(uPrev, advUv).rgb;
+          vec3 sL = texture2D(uPrev, clamp(advUv - vec2(stepUv.x, 0.0), vec2(0.001), vec2(0.999))).rgb;
+          vec3 sR = texture2D(uPrev, clamp(advUv + vec2(stepUv.x, 0.0), vec2(0.001), vec2(0.999))).rgb;
+          vec3 sU = texture2D(uPrev, clamp(advUv + vec2(0.0, stepUv.y), vec2(0.001), vec2(0.999))).rgb;
+          vec3 sD = texture2D(uPrev, clamp(advUv - vec2(0.0, stepUv.y), vec2(0.001), vec2(0.999))).rgb;
+          vec3 filt = sC * 0.80 + (sL + sR + sU + sD) * 0.05;
+
+          // 120Hz ProMotion-safe slow core decay so 3 parallel bands coexist cleanly (~1.35s)
+          float subFloor = filt.r < 0.14 ? 0.0042 : (uDt * 0.075);
+          prevDye = max(0.0, filt.r * exp(-uDt * 0.56) - subFloor);
+          prevVel = (filt.gb - vec2(VEL_ZERO)) / 0.48;
+          prevVel *= exp(-uDt * 1.9);
+          if (prevDye < 0.008 || length(prevVel) < 0.012) {
+            prevVel = vec2(0.0);
+          }
+        } else {
+          vec3 raw = texture2D(uPrev, vUv).rgb;
+          prevDye = raw.r;
+          prevVel = (raw.gb - vec2(VEL_ZERO)) / 0.48;
+        }
 
         float stamp = 0.0;
         if (uBrushStrength > 0.001) {
           float rSq = max(uRadius * uRadius, 1e-5);
-          float d2 = capsuleDistSq(vUv, uPrevPos, uCurrPos, uAspect);
+          float d2 = anisoBladeDistSq(vUv, uPrevPos, uCurrPos, uAspect, 2.6, 1.85);
           stamp = exp(-d2 / rSq) * uBrushStrength;
         }
 
@@ -936,10 +1016,18 @@
           stamp = max(stamp, lockedMaskStamp(vUv, uAspect, uIsMob));
         }
 
-        // Smooth metaball liquid union (max + additive blend)
-        float merged = max(prev, stamp) + min(prev, stamp) * 0.42;
-        float val = clamp(merged, 0.0, 1.0);
-        gl_FragColor = vec4(val, val, val, 1.0);
+        vec2 nextVel = prevVel;
+        if (stamp > 0.02) {
+          vec2 perp = vec2(-uStrokeVel.y, uStrokeVel.x);
+          float side = sign(dot(vUv - uCurrPos, perp));
+          vec2 shearVel = clamp(uStrokeVel + perp * (side * 0.14), vec2(-1.0), vec2(1.0));
+          nextVel = mix(prevVel, shearVel, clamp(stamp * 0.72, 0.0, 0.92));
+        }
+
+        // Crisp negative-space union preserves clean gaps between parallel ribbons
+        float mergedDye = clamp(max(prevDye, stamp) + min(prevDye, stamp) * 0.18, 0.0, 1.0);
+        vec2 encVel = clamp(nextVel * 0.48 + vec2(VEL_ZERO), 0.0, 1.0);
+        gl_FragColor = vec4(mergedDye, encVel.x, encVel.y, 1.0);
       }
     `;
 
@@ -968,7 +1056,7 @@
       uniform float uLocked;
       uniform float uIsMob;
 
-      ${CAPSULE_GLSL}
+      ${ANISO_GLSL}
 
       float contourHit(float f, float lvl, float fw) {
         return 1.0 - smoothstep(0.0, fw * 1.25, abs(f - lvl));
@@ -1007,13 +1095,13 @@
         float lineAlpha = (0.125 + uShrink * 0.04) * cLine;
         col = mix(col, vec3(27.0, 30.0, 22.0) / 255.0, lineAlpha);
 
-        // 2. Organic Liquid Mask + Full-Width Aerodynamic Background Slipstream
+        // 2. Silky Aerodynamic Fluid Mask + Full-Width Background Slipstream
         float d = texture2D(uTrail, vUv).r;
         if (uUseFallback > 0.5) {
           float fb = 0.0;
           if (uBrushStrength > 0.001) {
-            float rSq = max(uRadius * uRadius * 1.6, 1e-5);
-            float d2 = capsuleDistSq(vUv, uPrevPos, uCurrPos, uAspect);
+            float rSq = max(uRadius * uRadius * 1.4, 1e-5);
+            float d2 = anisoBladeDistSq(vUv, uPrevPos, uCurrPos, uAspect, 2.6, 1.85);
             fb = exp(-d2 / rSq) * uBrushStrength;
           }
           if (uLocked > 0.5) {
@@ -1021,21 +1109,19 @@
           }
           d = fb;
         }
-        float edgeNoise = (
-          sin(vUv.x * 16.0 + uTime * 1.1) * cos(vUv.y * 12.0 - uTime * 0.85)
-          + 0.5 * sin(vUv.x * 29.0 - vUv.y * 23.0 + uTime * 1.6)
-        ) * 0.028 * smoothstep(0.05, 0.45, d);
+        float edgeNoise = sin(vUv.x * 7.5 + uTime * 0.7) * cos(vUv.y * 6.0 - uTime * 0.55)
+          * 0.009 * smoothstep(0.08, 0.42, d);
         float val = d + edgeNoise;
 
         #ifdef GL_OES_standard_derivatives
-          float mfw = max(fwidth(val), 0.004);
+          float mfw = max(fwidth(val), 0.003);
         #else
-          float mfw = 0.008;
+          float mfw = 0.006;
         #endif
-        float mask = smoothstep(0.42 - mfw, 0.42 + mfw, val) * uInteractiveAlpha;
+        float mask = smoothstep(0.42 - mfw * 1.15, 0.42 + mfw * 1.15, val) * uInteractiveAlpha;
 
-        vec3 slipCol = vec3(227.0, 228.0, 221.0) / 255.0;
-        col = mix(col, slipCol, mask * 0.82);
+        vec3 slipCol = vec3(229.0, 230.0, 223.0) / 255.0;
+        col = mix(col, slipCol, mask * 0.78);
 
         // 3. Subtle 2.5D Ghost Silhouette Aura behind hair & shoulders
         if (uOverReady > 0.5 && uInteractiveAlpha > 0.01) {
@@ -1100,6 +1186,8 @@
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
 
+    const VEL_ZERO_BYTE = 128.0 / 255.0;
+
     function makeTrailFbo(w, h) {
       const tex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -1114,15 +1202,15 @@
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
       const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
       if (complete) {
-        gl.clearColor(0, 0, 0, 1);
+        gl.clearColor(0.0, VEL_ZERO_BYTE, VEL_ZERO_BYTE, 1.0);
         gl.clear(gl.COLOR_BUFFER_BIT);
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       return { tex, fbo, w, h, complete };
     }
 
-    const TRAIL_W = 512;
-    const TRAIL_H = 256;
+    const TRAIL_W = 1024;
+    const TRAIL_H = 512;
     let fboA = makeTrailFbo(TRAIL_W, TRAIL_H);
     let fboB = makeTrailFbo(TRAIL_W, TRAIL_H);
     const useFboTrail = fboA.complete && fboB.complete;
@@ -1172,14 +1260,17 @@
       aPos: gl.getAttribLocation(trailProg, 'aPos'),
       uPrev: gl.getUniformLocation(trailProg, 'uPrev'),
       uDt: gl.getUniformLocation(trailProg, 'uDt'),
+      uApplyFlow: gl.getUniformLocation(trailProg, 'uApplyFlow'),
       uTime: gl.getUniformLocation(trailProg, 'uTime'),
       uAspect: gl.getUniformLocation(trailProg, 'uAspect'),
       uPrevPos: gl.getUniformLocation(trailProg, 'uPrevPos'),
       uCurrPos: gl.getUniformLocation(trailProg, 'uCurrPos'),
+      uStrokeVel: gl.getUniformLocation(trailProg, 'uStrokeVel'),
       uRadius: gl.getUniformLocation(trailProg, 'uRadius'),
       uBrushStrength: gl.getUniformLocation(trailProg, 'uBrushStrength'),
       uLocked: gl.getUniformLocation(trailProg, 'uLocked'),
-      uIsMob: gl.getUniformLocation(trailProg, 'uIsMob')
+      uIsMob: gl.getUniformLocation(trailProg, 'uIsMob'),
+      uTexel: gl.getUniformLocation(trailProg, 'uTexel')
     };
 
     const cLoc = {
@@ -1211,10 +1302,9 @@
     let dpr = Math.min(window.devicePixelRatio || 1, 1.75);
 
     function resize() {
-      const rect = canvas.getBoundingClientRect();
       dpr = Math.min(window.devicePixelRatio || 1, 1.75);
-      vw = Math.max(320, rect.width);
-      vh = Math.max(420, rect.height);
+      vw = Math.max(320, canvas.clientWidth || window.innerWidth);
+      vh = Math.max(420, canvas.clientHeight || window.innerHeight);
       canvas.width = Math.round(vw * dpr);
       canvas.height = Math.round(vh * dpr);
     }
@@ -1258,34 +1348,65 @@
         const lockedFlag = st.heroLocked ? 1.0 : 0.0;
         const mobFlag = st.isMob ? 1.0 : 0.0;
 
-        // Bind fullscreen quad once for both GPU passes
+        // Bind fullscreen quad once for all GPU passes
         gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
 
-        // PASS 1: Ping-pong Trail Simulation FBO (skip only if mobile FBO failed completeness)
+        // PASS 1: Ping-pong Fluid + Dye FBO (sub-stepped along quadratic spline on fast sweeps)
         if (useFboTrail) {
-          gl.bindFramebuffer(gl.FRAMEBUFFER, fboB.fbo);
-          gl.viewport(0, 0, TRAIL_W, TRAIL_H);
           gl.useProgram(trailProg);
           gl.enableVertexAttribArray(tLoc.aPos);
           gl.vertexAttribPointer(tLoc.aPos, 2, gl.FLOAT, false, 0, 0);
 
-          gl.activeTexture(gl.TEXTURE0);
-          gl.bindTexture(gl.TEXTURE_2D, fboA.tex);
-          gl.uniform1i(tLoc.uPrev, 0);
-          gl.uniform1f(tLoc.uDt, dt);
-          gl.uniform1f(tLoc.uTime, time);
-          gl.uniform1f(tLoc.uAspect, aspectVal);
-          gl.uniform2f(tLoc.uPrevPos, prevPosX, prevPosY);
-          gl.uniform2f(tLoc.uCurrPos, currPosX, currPosY);
-          gl.uniform1f(tLoc.uRadius, radiusUv);
-          gl.uniform1f(tLoc.uBrushStrength, effBrush);
-          gl.uniform1f(tLoc.uLocked, lockedFlag);
-          gl.uniform1f(tLoc.uIsMob, mobFlag);
-          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          const segPx = Math.hypot(st.headX - st.prevHeadX, st.headY - st.prevHeadY);
+          const subSteps = (effBrush > 0.001 && segPx > 28) ? Math.min(4, Math.ceil(segPx / 28)) : 1;
 
-          const tmp = fboA;
-          fboA = fboB;
-          fboB = tmp;
+          // Hermite-derived quadratic control point for kink-free curved cursor flicks
+          const ctrlX = (st.prevHeadX + st.headX) * 0.5 + (st.prevVelX - st.velX) * dt * 0.125;
+          const ctrlY = (st.prevHeadY + st.headY) * 0.5 + (st.prevVelY - st.velY) * dt * 0.125;
+          const evalQuad = (t) => {
+            const mt = 1 - t;
+            return {
+              x: mt * mt * st.prevHeadX + 2 * mt * t * ctrlX + t * t * st.headX,
+              y: mt * mt * st.prevHeadY + 2 * mt * t * ctrlY + t * t * st.headY
+            };
+          };
+
+          let svx = st.velX / Math.max(vw * 1.4, 1);
+          let svy = -st.velY / Math.max(vh * 1.4, 1);
+          const sMag = Math.hypot(svx, svy);
+          if (sMag > 0.9) {
+            svx = (svx / sMag) * 0.9;
+            svy = (svy / sMag) * 0.9;
+          }
+
+          for (let stepIdx = 0; stepIdx < subSteps; stepIdx++) {
+            const q0 = subSteps === 1 ? { x: st.prevHeadX, y: st.prevHeadY } : evalQuad(stepIdx / subSteps);
+            const q1 = subSteps === 1 ? { x: st.headX, y: st.headY } : evalQuad((stepIdx + 1) / subSteps);
+
+            gl.bindFramebuffer(gl.FRAMEBUFFER, fboB.fbo);
+            gl.viewport(0, 0, TRAIL_W, TRAIL_H);
+
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, fboA.tex);
+            gl.uniform1i(tLoc.uPrev, 0);
+            gl.uniform1f(tLoc.uDt, stepIdx === 0 ? dt : 0.0);
+            gl.uniform1f(tLoc.uApplyFlow, stepIdx === 0 ? 1.0 : 0.0);
+            gl.uniform1f(tLoc.uTime, time);
+            gl.uniform1f(tLoc.uAspect, aspectVal);
+            gl.uniform2f(tLoc.uPrevPos, q0.x / vw, 1.0 - q0.y / vh);
+            gl.uniform2f(tLoc.uCurrPos, q1.x / vw, 1.0 - q1.y / vh);
+            gl.uniform2f(tLoc.uStrokeVel, svx, svy);
+            gl.uniform1f(tLoc.uRadius, radiusUv);
+            gl.uniform1f(tLoc.uBrushStrength, effBrush);
+            gl.uniform1f(tLoc.uLocked, lockedFlag);
+            gl.uniform1f(tLoc.uIsMob, mobFlag);
+            gl.uniform2f(tLoc.uTexel, 1.0 / TRAIL_W, 1.0 / TRAIL_H);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+            const tmp = fboA;
+            fboA = fboB;
+            fboB = tmp;
+          }
         }
 
         // PASS 2: Full-Viewport Composite to Screen
