@@ -61,7 +61,7 @@
     if (!preloader) return;
 
     const cutout = document.getElementById('preloader-sm-cutout');
-    const paths = preloader.querySelectorAll('.preloader-sm-path');
+    const paths = Array.from(preloader.querySelectorAll('.preloader-sm-path'));
     const label = preloader.querySelector('.preloader-label');
     const heroCanvas = document.getElementById('hero-reveal-canvas');
 
@@ -91,22 +91,30 @@
       return;
     }
 
-    paths.forEach((p) => {
-      const len = p.getTotalLength ? p.getTotalLength() : 420;
-      p.style.strokeDasharray = `${len}`;
-      p.style.strokeDashoffset = `${len}`;
-    });
+    const zoom = { s: 0.28 };
+    const applyZoom = () => {
+      if (cutout) {
+        cutout.setAttribute(
+          'transform',
+          `translate(506 500) scale(${zoom.s.toFixed(3)}) translate(-506 -500)`
+        );
+      }
+      const sw = zoom.s > 4 ? (14 + Math.min(26, (zoom.s - 4) * 0.9)).toFixed(2) : '14';
+      for (let i = 0; i < paths.length; i++) {
+        paths[i].setAttribute('stroke-width', sw);
+      }
+    };
+    applyZoom();
 
-    const zoom = { s: 1 };
     const tl = window.gsap.timeline({
       onComplete: finish
     });
 
-    tl.to(paths, {
-      strokeDashoffset: 0,
-      duration: 0.46,
-      stagger: 0.08,
-      ease: 'power2.inOut'
+    tl.to(zoom, {
+      s: 0.56,
+      duration: 0.42,
+      ease: 'power2.out',
+      onUpdate: applyZoom
     });
 
     if (label) {
@@ -114,31 +122,24 @@
         opacity: 0,
         duration: 0.22,
         ease: 'power2.out'
-      }, '+=0.14');
+      }, '+=0.12');
     }
 
-    if (cutout) {
-      tl.to(zoom, {
-        s: 52,
-        duration: 0.78,
-        ease: 'power3.in',
-        onUpdate: () => {
-          cutout.setAttribute(
-            'transform',
-            `translate(500 500) scale(${zoom.s.toFixed(3)}) translate(-500 -500)`
-          );
-        }
-      }, label ? '<' : '+=0.14');
-    }
+    tl.to(zoom, {
+      s: 60,
+      duration: 0.98,
+      ease: 'power3.in',
+      onUpdate: applyZoom
+    }, label ? '<' : '+=0.12');
 
     tl.to(preloader, {
       opacity: 0,
-      duration: 0.16,
+      duration: 0.18,
       ease: 'none'
-    }, '-=0.16');
+    }, '-=0.18');
 
     // Hard fallback safety
-    setTimeout(finish, 2200);
+    setTimeout(finish, 2400);
   }
 
   /* ------------------------------------------------------------------------
