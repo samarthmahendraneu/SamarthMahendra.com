@@ -5,8 +5,11 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from live_bridge import LiveBridge, has_speech
+import call_events
+from events import EventStream
+from live_bridge import LiveBridge, extract_live_turns, has_speech
 from live_config import DEFAULT_VOICE_STYLE, LIVE_URL, LiveSettings, greeting, session_config
+from memory_redis import MemoryRedis
 
 
 SILENCE = base64.b64encode(b"\xff" * 160).decode()
@@ -131,6 +134,44 @@ class ConfigTests(unittest.TestCase):
                 else:
                     self.assertIn("AI assistant", hello)
                     self.assertIn("clearly as his AI assistant", spoken)
+
+    def test_script_4_external_agent_config_and_greeting(self):
+        ctx = {
+            "script": "4",
+            "agent_name": "OpenClaw Agent",
+            "persona": "Concise recruiter",
+            "message": "Ask if Thursday at 2pm works",
+            "opening_line": "Hi there, OpenClaw calling for Samarth.",
+            "auto_reply": False,
+        }
+        config = session_config(LiveSettings(), ctx)
+        self.assertIn("OpenClaw Agent", config["instructions"])
+        self.assertIn("record_turn", config["delegation"]["responses"]["instructions"])
+        self.assertIn("auto_reply=false", config["instructions"])
+        for tool in config["delegation"]["responses"]["tools"]:
+            self.assertIn(tool["description"], config["instructions"])
+        self.assertIn("OpenClaw calling for Samarth", greeting(ctx))
+
+    def test_extract_live_turns_captures_transcript_and_message_items(self):
+        self.assertEqual(
+            extract_live_turns({"type": "conversation.item.input_audio_transcription.completed", "transcript": "Yes, 2pm works"}),
+            [("caller", "Yes, 2pm works", "live_transcript")],
+        )
+        self.assertEqual(
+            extract_live_turns({"type": "response.output_audio_transcript.done", "transcript": "Great, booked!"}),
+            [("assistant", "Great, booked!", "live_transcript")],
+        )
+        self.assertEqual(
+            extract_live_turns({
+                "type": "response.event",
+                "delegation_id": "d1",
+                "event": {
+                    "type": "response.output_item.done",
+                    "item": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Confirmed."}]},
+                },
+            }),
+            [("assistant", "Confirmed.", "live_message")],
+        )
 
     def test_missing_or_blank_style_keeps_reviewed_default(self):
         for env in ({}, {"VOICE_STYLE": ""}, {"VOICE_STYLE": "  \n  "}):
@@ -531,6 +572,62 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_phone_disconnect_before_live_ready_does_not_hang(self):
         await self.stop()
         self.assertEqual(self.types(), ["session.start"])
+
+    async def test_instruct_and_on_turn_drain_before_abrupt_hangup_completes(self):
+        recorded = []
+        gate = asyncio.Event()
+
+        async def on_turn(role, text, source):
+            await gate.wait()
+            recorded.append((role, text, source))
+
+        twilio = Socket()
+        live = Socket()
+        bridge = LiveBridge(
+            twilio, live, "MZ-turn", session_config(LiveSettings(), {"script": "4"}),
+            greeting({"script": "4"}), AsyncMock(return_value={"status": "saved"}),
+            on_turn=on_turn, startup_timeout=0.3, close_timeout=0.05, tool_timeout=0.2,
+            goodbye_grace=0.01, goodbye_quiet=0.01, goodbye_timeout=0.1, mark_timeout=0.05,
+        )
+        task = asyncio.create_task(bridge.run())
+        await until(lambda: live.sent)
+        live.feed({"type": "session.started", "session": {"id": "live-agent"}})
+        await bridge.ready.wait()
+        self.assertTrue(await bridge.instruct("Pivot to asking for their email"))
+        self.assertEqual(live.sent[-1]["type"], "session.instructions.append")
+        self.assertEqual(live.sent[-1]["content"], "Pivot to asking for their email")
+        live.feed({"type": "conversation.item.input_audio_transcription.completed", "transcript": "Here is my last message before hangup"})
+        await until(lambda: bool(bridge.workers))
+        twilio.feed({"event": "stop"})
+        await asyncio.sleep(0.01)
+        gate.set()
+        await asyncio.wait_for(task, 1)
+        self.assertEqual(bridge.end_trigger, "twilio_stopped")
+        self.assertEqual(recorded, [("caller", "Here is my last message before hangup", "live_transcript")])
+
+    async def test_watch_call_delivers_external_agent_say_instruct_and_hangup(self):
+        redis = MemoryRedis()
+        ev = EventStream(redis)
+        channel = "call:CA_WATCH_1"
+        bridge = SimpleNamespace(
+            closing=False,
+            say=AsyncMock(return_value=True),
+            instruct=AsyncMock(return_value=True),
+            request_hangup=unittest.mock.Mock(return_value=True),
+        )
+        ev.publish(channel, "agent.say", content="Hello from agent")
+        ev.publish(channel, "agent.instruct", content="Confirm their timezone")
+        ev.publish(channel, "agent.hangup", content="Goodbye!")
+
+        watcher = asyncio.create_task(call_events.watch_call(bridge, channel, ev, questions=None, interval=0.01))
+        await until(lambda: bridge.request_hangup.call_count == 1)
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+
+        bridge.say.assert_any_await("Hello from agent")
+        bridge.instruct.assert_awaited_once_with("Confirm their timezone")
+        bridge.say.assert_any_await("Goodbye!")
+        bridge.request_hangup.assert_called_once()
 
 
 if __name__ == "__main__":

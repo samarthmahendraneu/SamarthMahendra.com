@@ -98,11 +98,26 @@ def call_service_refusal(status):
 def place_calls(args, post=requests.post, base_url=TWILIO_SERVICE_URL):
     """Have the voice service dial; it spaces the calls out, so allow time."""
     numbers = list(args["numbers"])
+    payload = {
+        "numbers": numbers,
+        "name": args.get("name", ""),
+        "message": args.get("message", ""),
+        "origin": args.get("origin"),
+    }
+    for key in (
+        "track_status",
+        "interactive",
+        "agent_name",
+        "persona",
+        "instructions",
+        "opening_line",
+        "auto_reply",
+        "triggered_by",
+    ):
+        if key in args and args[key] is not None:
+            payload[key] = args[key]
     try:
-        response = post(f"{base_url}/start-calls", json={
-            "numbers": numbers, "name": args.get("name", ""), "message": args.get("message", ""),
-            "origin": args.get("origin"),
-        }, headers=voice_headers(), timeout=30 + 20 * len(numbers))
+        response = post(f"{base_url}/start-calls", json=payload, headers=voice_headers(), timeout=30 + 20 * len(numbers))
     except requests.RequestException as exc:
         raise JobError(f"the call service couldn't be reached ({type(exc).__name__})") from None
     if response.status_code >= 300:

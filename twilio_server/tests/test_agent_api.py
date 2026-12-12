@@ -22,6 +22,7 @@ import agent_auth
 import agent_client
 import agent_routes
 import call_records_store
+from events import EventStream
 from jobs import JobStore
 from memory_redis import MemoryRedis
 
@@ -75,6 +76,8 @@ class FakeCollection:
             if isinstance(v, dict):
                 if "$gte" in v and not (val is not None and val >= v["$gte"]):
                     return False
+                if "$gt" in v and not (val is not None and val > v["$gt"]):
+                    return False
                 if "$lt" in v and not (val is not None and val < v["$lt"]):
                     return False
             elif val != v:
@@ -92,6 +95,30 @@ class FakeCollection:
             if self._matches(d, query):
                 return dict(d)
         return None
+
+    def update_one(self, query, update, upsert=False):
+        target = None
+        for idx, d in enumerate(self.docs):
+            if self._matches(d, query):
+                target = idx
+                break
+        if target is None:
+            if not upsert:
+                return FakeResult()
+            doc = {}
+            for k, v in query.items():
+                if not isinstance(v, dict):
+                    doc[k] = v
+            if "_id" not in doc:
+                doc["_id"] = uuid.uuid4().hex
+            if isinstance(update, dict):
+                doc.update(update.get("$setOnInsert") or {})
+                doc.update(update.get("$set") or {})
+            self.docs.append(doc)
+            return FakeResult(inserted_id=doc["_id"])
+        if isinstance(update, dict):
+            self.docs[target].update(update.get("$set") or {})
+        return FakeResult()
 
     def delete_many(self, query):
         kept = []
@@ -422,6 +449,153 @@ class AgentAPITests(unittest.TestCase):
         dry = sdk.trigger_call(numbers=["+16175550123"], message="SDK ping", dry_run=True)
         self.assertEqual(dry["status"], "dry_run")
         self.assertNotEqual(sdk._token, first_token)
+
+    def test_interactive_async_call_lifecycle_every_turn_durability_and_live_say(self):
+        # 1. Interactive trigger accepts only 1 number and returns live tracking URLs
+        def test_transport(method, path_with_query, headers, body_bytes):
+            resp = self.client.request(
+                method,
+                path_with_query,
+                headers=headers,
+                content=body_bytes if body_bytes else None,
+            )
+            return resp.status_code, resp.text
+
+        sdk = agent_client.LumaAgentClient(
+            base_url="https://example.invalid",
+            kid="agent-full",
+            private_key=self.priv_full,
+            request_fn=test_transport,
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "400"):
+            sdk.trigger_call(
+                numbers=["+16175550123", "+16175550124"],
+                message="Should fail for multi-number interactive",
+                interactive=True,
+            )
+
+        trig = sdk.trigger_call(
+            numbers=["+16175550123"],
+            name="Recruiter Sam",
+            message="Discuss backend role and schedule a follow-up",
+            interactive=True,
+            agent_name="OpenClaw Caller",
+            persona="Direct engineering lead",
+            opening_line="Hi Sam, calling on behalf of Samarth's team.",
+            auto_reply=False,
+        )
+        sid = trig["call_sid"]
+        self.assertTrue(sid)
+        self.assertTrue(trig["interactive"])
+        self.assertEqual(trig["status_url"], f"/api/agent/calls/live/{sid}")
+        self.assertEqual(trig["messages_url"], f"/api/agent/calls/live/{sid}/messages")
+        self.assertEqual(trig["say_url"], f"/api/agent/calls/live/{sid}/say")
+
+        # Forwarded config reached place_calls_fn
+        forwarded = self.placed_calls[-1]
+        self.assertTrue(forwarded["interactive"])
+        self.assertTrue(forwarded["track_status"])
+        self.assertEqual(forwarded["agent_name"], "OpenClaw Caller")
+        self.assertFalse(forwarded["auto_reply"])
+
+        # 2. Live status starts initiated, flips to in-progress with live heartbeat
+        st1 = sdk.get_call_status(sid)
+        self.assertEqual(st1["status"], "initiated")
+        self.assertFalse(st1["ended"])
+
+        ev = EventStream(self.redis)
+        ev.mark_live(f"call:{sid}")
+        st2 = sdk.get_call_status(sid)
+        self.assertEqual(st2["status"], "in-progress")
+        self.assertTrue(st2["is_live"])
+
+        # 3. Simulate per-turn saves + external AI mid-call speech & directive injection
+        live_store = call_records_store.LiveCallStore(self.redis, self.db)
+        live_store.append_turn(sid, "assistant", "Hi Sam, calling on behalf of Samarth's team.")
+        live_store.append_turn(sid, "caller", "Hey! Yes, Tuesday at 3pm works for us.")
+
+        said = sdk.say_in_call(sid, "Tuesday at 3 PM works great — what's the best email for the invite?", idempotency_key="say-req-0001")
+        self.assertEqual(said["status"], "queued")
+        self.assertEqual(said["mode"], "say")
+
+        # Duplicate say with same Idempotency-Key replays without double-publishing
+        said_dup = sdk.say_in_call(sid, "Tuesday at 3 PM works great — what's the best email for the invite?", idempotency_key="say-req-0001")
+        self.assertTrue(said_dup["idempotent_replay"])
+
+        inst = sdk.say_in_call(sid, "Keep answers under 15 seconds.", mode="instruct")
+        self.assertEqual(inst["mode"], "instruct")
+
+        published = ev.read(f"call:{sid}")
+        self.assertEqual([p[1] for p in published], ["agent.say", "agent.instruct"])
+        self.assertEqual(published[0][2]["agent_kid"], "agent-full")
+
+        # 4. Cursor-based incremental polling during ongoing call
+        page1 = sdk.poll_call_messages(sid, after=0, limit=3)
+        self.assertEqual(len(page1["messages"]), 3)
+        self.assertTrue(page1["has_more"])
+        cursor = page1["next_cursor"]
+
+        page2 = sdk.poll_call_messages(sid, after=cursor, limit=10)
+        self.assertFalse(page2["has_more"])
+        self.assertEqual(len(page2["messages"]), 2)  # agent.say + agent.instruct
+        self.assertIn("Tuesday at 3 PM", page2["messages"][0]["text"])
+
+        # 5. Sudden hangup + Redis eviction -> ZERO messages lost; 409 on subsequent say!
+        live_store.append_turn(sid, "caller", "Wait sorry, gotta run — bye!")
+        ev.clear_live(f"call:{sid}")
+        live_store.update_status(sid, "completed", end_reason="twilio_stopped", duration_seconds=24.5)
+
+        st_done = sdk.get_call_status(sid)
+        self.assertTrue(st_done["ended"])
+        self.assertFalse(st_done["is_live"])
+        self.assertEqual(st_done["status"], "completed")
+        self.assertEqual(st_done["end_reason"], "twilio_stopped")
+
+        with self.assertRaisesRegex(RuntimeError, "409"):
+            sdk.say_in_call(sid, "Are you still there?")
+
+        # Wipe hot Redis call cache completely -> falls back cleanly to MongoDB 60-day store!
+        for k in list(self.redis.values):
+            if k.startswith("call:"):
+                del self.redis.values[k]
+        for k in list(self.redis.lists):
+            if k.startswith("call:"):
+                del self.redis.lists[k]
+
+        st_mongo = sdk.get_call_status(sid)
+        self.assertEqual(st_mongo["status"], "completed")
+        all_after_hangup = sdk.poll_call_messages(sid, after=0, limit=50)
+        texts = [m["text"] for m in all_after_hangup["messages"]]
+        self.assertIn("Hey! Yes, Tuesday at 3pm works for us.", texts)
+        self.assertIn("Wait sorry, gotta run — bye!", texts)
+        self.assertEqual(all_after_hangup["retention_days"], 60)
+
+        # Hangup command is accepted while live and writes agent_hangup
+        live_store.start_session("CA_LIVE_002", status="in-progress", interactive=True)
+        hung = sdk.hangup_call("CA_LIVE_002", goodbye="Thanks, talk soon!")
+        self.assertEqual(hung["mode"], "hangup")
+        self.assertEqual(ev.read("call:CA_LIVE_002")[-1][1], "agent.hangup")
+
+    def test_60_day_expiry_hides_and_flushes_live_sessions_and_turns(self):
+        live_store = call_records_store.LiveCallStore(None, self.db)
+        records_store = call_records_store.CallRecordsStore(self.db)
+        old = call_records_store.utc_now_naive() - timedelta(days=61)
+        fresh = call_records_store.utc_now_naive() - timedelta(days=2)
+
+        live_store.start_session("CA_OLD", created_at=old, status="completed")
+        live_store.append_turn("CA_OLD", "caller", "Expired secret turn", created_at=old)
+        live_store.start_session("CA_NEW", created_at=fresh, status="completed")
+        live_store.append_turn("CA_NEW", "caller", "Recent turn", created_at=fresh)
+
+        self.assertIsNone(live_store.get_state("CA_OLD"))
+        self.assertEqual(live_store.list_turns("CA_OLD")["messages"], [])
+        self.assertIsNotNone(live_store.get_state("CA_NEW"))
+        self.assertEqual(len(live_store.list_turns("CA_NEW")["messages"]), 1)
+
+        flushed = records_store.flush_expired()
+        self.assertEqual(flushed["call_sessions_deleted"], 1)
+        self.assertEqual(flushed["call_turns_deleted"], 1)
 
 
 if __name__ == "__main__":

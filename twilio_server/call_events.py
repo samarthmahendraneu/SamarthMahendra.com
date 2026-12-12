@@ -86,6 +86,28 @@ async def watch_call(bridge, channel, events, questions, interval=POLL_INTERVAL)
             logger.warning("Call event read failed (%s: %s)", type(exc).__name__, exc)
             batch = []
         for event_id, kind, data in batch:
+            if kind == "agent.say":
+                text = clip(data.get("content") or "", MAX_REPLY_CHARS)
+                if text and not await bridge.say(text):
+                    break
+                cursor = event_id
+                logger.info("Delivered external agent speech live")
+                continue
+            if kind == "agent.instruct":
+                text = clip(data.get("content") or "", MAX_REPLY_CHARS)
+                if text and not await bridge.instruct(text):
+                    break
+                cursor = event_id
+                logger.info("Delivered external agent instruction live")
+                continue
+            if kind == "agent.hangup":
+                goodbye = clip(data.get("content") or "", MAX_REPLY_CHARS)
+                if goodbye and not await bridge.say(goodbye):
+                    break
+                cursor = event_id
+                bridge.request_hangup()
+                logger.info("External agent requested hangup")
+                continue
             try:
                 said, question_id = await asyncio.to_thread(commentary_for, kind, data, questions)
             except Exception as exc:

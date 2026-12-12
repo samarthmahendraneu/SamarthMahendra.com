@@ -48,3 +48,19 @@ Paste the printed public configuration and signing secret into **Render -> Envir
 - **Instant token/session revocation:**
   - Call `POST /api/agent/revoke` (or `python3 scripts/agent_client.py --kid ... revoke`) to immediately blacklist the current `jti` in Redis.
   - Every `POST /api/agent/calls/trigger` call also posts an immediate Discord audit message showing which `kid` placed the call, the target number, and the purpose/message.
+
+---
+
+## Async Live Agent Calling & Every-Turn Durability
+
+1. **Start an interactive outbound call (`calls:trigger`):**
+   - `POST /api/agent/calls/trigger` with `"interactive": true`, optional `"agent_name"`, `"persona"`, `"instructions"`, `"opening_line"`, and `"auto_reply"` (`true` = autonomous toward goal + live steering; `false` = strict relay waiting for your agent's `say` commands).
+   - Returns immediately (async) with `call_sid`, `status_url`, `messages_url`, and `say_url`.
+2. **Track live status & detect call end (`calls:read`):**
+   - Poll `GET /api/agent/calls/live/{call_sid}` (`initiated` -> `ringing` -> `in-progress` with `is_live: true` -> terminal `completed` / `busy` / `no-answer` / `failed` / `canceled` with `ended: true`, `ended_at`, `end_reason`, `duration_seconds`).
+3. **Poll messages during & after the call (`calls:read`):**
+   - Poll `GET /api/agent/calls/live/{call_sid}/messages?after=<seq>` while live and post-call.
+   - Every spoken turn and tool capture is immediately saved to both Redis (24h fast cursor reads) and MongoDB `call_turns` / `call_sessions` (60-day TTL), so sudden caller hangup never loses prior turns.
+4. **Talk live / steer / hang up mid-call (`calls:trigger`):**
+   - `POST /api/agent/calls/live/{call_sid}/say` with `{"mode": "say"|"instruct"|"hangup", "content": "..."}`.
+   - Returns `409 Conflict` if the call has already ended.

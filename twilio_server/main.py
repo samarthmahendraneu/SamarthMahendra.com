@@ -36,7 +36,7 @@ import timezones
 from live_bridge import LiveBridge
 from question_store import QuestionStore
 import redis_pool
-from live_config import LIVE_URL, TOOLS, VOICEMAIL_TOOLS, LiveSettings, greeting, session_config
+from live_config import AGENT_TOOLS, LIVE_URL, TOOLS, VOICEMAIL_TOOLS, LiveSettings, greeting, session_config
 
 # Render runs `uvicorn main:app`, which sets up only uvicorn's own loggers: without
 # this, every logger.info here and in the bridge was dropped, and warnings printed
@@ -185,6 +185,18 @@ callbacks = CallbackStore.from_env(contexts.redis, os.environ)
 screener = call_screening.CallScreener.from_env(contexts.redis, twilio_client, os.environ)
 drafts = IntakeDrafts(contexts.redis)
 call_records = call_records_store.CallRecordsStore(lambda: getattr(mongo_tool, "db", None))
+live_calls = call_records_store.LiveCallStore(lambda: contexts.redis, lambda: getattr(mongo_tool, "db", None))
+
+
+def _persist_turn_sync(call_sid, role, text, source="live", metadata=None):
+    """Persist one turn to Redis + MongoDB immediately; never raises into call audio path."""
+    if not call_sid or not str(text or "").strip():
+        return None
+    try:
+        return live_calls.append_turn(call_sid, role, text, source=source, metadata=metadata)
+    except Exception as exc:
+        logger.warning("Turn persistence skipped call=%s (%s: %s)", call_sid, type(exc).__name__, exc)
+        return None
 
 
 def record_call_summary(kind, discord_summary, **kwargs):
@@ -628,8 +640,15 @@ def make_tool_executor(context, voicemail=False, asked=None):
     """asked, when given, collects the ids of questions this call puts to
     Samarth, so the call can speak his reply the moment it lands. The call's
     event channel is context["channel"]: background results are told there."""
-    schemas = {tool["name"]: tool["parameters"] for tool in (VOICEMAIL_TOOLS if voicemail else TOOLS)}
+    if voicemail:
+        active_tools = VOICEMAIL_TOOLS
+    elif context.get("script") == "4":
+        active_tools = AGENT_TOOLS
+    else:
+        active_tools = TOOLS
+    schemas = {tool["name"]: tool["parameters"] for tool in active_tools}
     channel = context.get("channel")
+    call_sid = context.get("call_sid") or ""
 
     async def execute(name, call_id, args):
         schema = schemas.get(name)
@@ -647,6 +666,11 @@ def make_tool_executor(context, voicemail=False, asked=None):
         args = {key: value.strip() for key, value in args.items()}
         if name == "end_call":
             return {"status": "ending"}
+        if name == "record_turn":
+            raw_speaker = (args.get("speaker") or "caller").lower()
+            speaker = "assistant" if raw_speaker == "assistant" else "caller"
+            saved = await asyncio.to_thread(_persist_turn_sync, call_sid, speaker, args["text"], "record_turn")
+            return {"status": "saved", "seq": saved["seq"] if saved else 0}
         if name == "get_current_time":
             try:
                 return current_time(args["timezone"], context)
@@ -667,6 +691,7 @@ def make_tool_executor(context, voicemail=False, asked=None):
                 questions.ask, args["question"], args["caller_name"], channel)
             if asked is not None:
                 asked.append(question_id)
+            await asyncio.to_thread(_persist_turn_sync, call_sid, "caller", f"Question for Samarth: {args['question']}", "ask_samarth")
             logger.info("Asked Samarth question=%s", question_id)
             return {"status": "asked", "question_id": question_id,
                     "message": ("Posted to Samarth. You will be told as soon as he replies; "
@@ -709,6 +734,9 @@ def make_tool_executor(context, voicemail=False, asked=None):
             complete = args.pop("stage") == "complete"
             merged = merge_intake_draft(context, args)
             await asyncio.to_thread(save_intake_draft, context, args)
+            summary_bits = ", ".join(f"{k}: {v}" for k, v in args.items() if k != "stage" and v)
+            if summary_bits:
+                await asyncio.to_thread(_persist_turn_sync, call_sid, "caller", summary_bits, "intake_draft")
             if not any(merged.values()):
                 return {"status": "invalid", "message": "Nothing to record yet: ask who is calling and why first."}
             if not complete:
@@ -729,6 +757,7 @@ def make_tool_executor(context, voicemail=False, asked=None):
             if context.get("screening_reported"):
                 return {"status": "already_reported", "message": "This call was already reported to Samarth."}
             context["screening_reported"] = True
+            await asyncio.to_thread(_persist_turn_sync, call_sid, "caller", args.get("reason") or args.get("demands") or "Suspicious call details recorded.", "suspicious_call")
             await lookup_done(context)
             verdict, report_id, relayed = await asyncio.to_thread(screening_report, context, args)
             if context.get("call_sid"):
@@ -740,8 +769,10 @@ def make_tool_executor(context, voicemail=False, asked=None):
                     "message": ("Saved and passed to Samarth with the number's screening results. Tell the "
                                 "caller he will follow up through official channels; don't reveal the screening.")}
         if name == "send_messages_to_samarth":
+            await asyncio.to_thread(_persist_turn_sync, call_sid, "caller", args["message"], "relay_message", {"caller_name": args.get("caller_name", "")})
             return await asyncio.to_thread(relay_message_to_samarth, call_id, args, channel)
         if name == "save_reponse_from_caller":
+            await asyncio.to_thread(_persist_turn_sync, call_sid, "caller", args["response"], "caller_response")
             message_id = await asyncio.to_thread(
                 mongo_tool.mongo_save_message, context.get("name", ""),
                 context.get("message", ""), args["response"],
@@ -755,6 +786,7 @@ def make_tool_executor(context, voicemail=False, asked=None):
         else:
             # mongo_tool expects (call_id, args), not three positional strings.
             message_id = await asyncio.to_thread(mongo_tool.save_voice_mail_message, call_id, args)
+            await asyncio.to_thread(_persist_turn_sync, call_sid, "caller", args.get("message") or "", "voicemail", {"caller_name": args.get("caller_name") or ""})
             vm_summary = (
                 f"Voicemail from {args.get('caller_name') or 'a caller'} "
                 f"({args.get('phone_no') or 'no number'}): {args.get('message') or ''}"
@@ -786,6 +818,16 @@ async def call_twiml(request, voicemail=False):
         "name": request.query_params.get("name", ""),
         "message": request.query_params.get("message", ""),
     }
+    agent_cfg = request.query_params.get("agent_cfg", "")
+    if agent_cfg:
+        try:
+            loaded_cfg = await asyncio.to_thread(contexts.take, agent_cfg)
+            if isinstance(loaded_cfg, dict):
+                for key in ("name", "message", "agent_name", "persona", "instructions", "opening_line", "auto_reply", "triggered_by", "interactive"):
+                    if key in loaded_cfg and loaded_cfg[key] is not None:
+                        context[key] = loaded_cfg[key]
+        except ValueError as exc:
+            logger.warning("Agent call config unavailable (%s)", exc)
     # An outbound call a chat asked for reports its answer back there.
     origin = request.query_params.get("origin", "")
     if valid_channel(origin):
@@ -864,13 +906,26 @@ async def handle_stream(websocket, voicemail=False):
         context = await asyncio.to_thread(contexts.take, token)
         # The model sees only what the call is about; the rest is plumbing.
         prompt_context = {key: context[key] for key in
-                          ("script", "name", "message", "caller_number", "caller_timezone")
+                          ("script", "name", "message", "caller_number", "caller_timezone",
+                           "agent_name", "persona", "instructions", "opening_line", "auto_reply")
                           if key in context}
         if context.get("screening"):
             prompt_context["screening"] = call_screening.summary_for_model(context["screening"])
         call_sid = start.get("callSid") or stream_sid
         channel = "call:" + call_sid if valid_channel("call:" + call_sid) else None
         call = dict(context, call_sid=call_sid, channel=channel)
+        try:
+            await asyncio.to_thread(
+                live_calls.update_status,
+                call_sid,
+                "in-progress",
+                is_live=True,
+                ended=False,
+                answered_at=call_records_store.utc_now_naive(),
+            )
+            await asyncio.to_thread(_persist_turn_sync, call_sid, "system", "Call connected and media stream active.", "lifecycle")
+        except Exception as exc:
+            logger.debug("Live session mark active skipped (%s)", type(exc).__name__)
         if (call.get("screening") or {}).get("number"):
             # Warm the cache while the greeting plays; the tool and hang-up report wait
             # for it rather than paying for the same lookup twice.
@@ -888,11 +943,17 @@ async def handle_stream(websocket, voicemail=False):
                         time.monotonic() - started)
             stage = "bridge"
             asked = []
+
+            async def on_turn(role, text, source):
+                await asyncio.to_thread(_persist_turn_sync, call_sid, role, text, source)
+
             bridge = LiveBridge(
                 websocket, live, start["streamSid"], session_config(SETTINGS, prompt_context, voicemail),
                 greeting(prompt_context, voicemail), make_tool_executor(call, voicemail, asked),
+                on_turn=on_turn,
             )
-            watch = asyncio.create_task(watch_call(bridge, channel, events, questions)) if channel else None
+            watch_interval = 0.25 if call.get("script") == "4" else 0.5
+            watch = asyncio.create_task(watch_call(bridge, channel, events, questions, interval=watch_interval)) if channel else None
             try:
                 await bridge.run()
             finally:
@@ -905,6 +966,39 @@ async def handle_stream(websocket, voicemail=False):
                     await asyncio.to_thread(finish_call_records, call)
                 except Exception as exc:
                     logger.warning("Hang-up call records failed (%s: %s)", type(exc).__name__, exc)
+                try:
+                    duration = round(time.monotonic() - started, 1)
+                    end_reason = getattr(bridge, "end_trigger", stage) or "ended"
+                    await asyncio.to_thread(_persist_turn_sync, call_sid, "system", f"Call ended ({end_reason}).", "lifecycle")
+                    transcript_summary = await asyncio.to_thread(live_calls.format_transcript_summary, call_sid)
+                    await asyncio.to_thread(
+                        live_calls.update_status,
+                        call_sid,
+                        "completed",
+                        is_live=False,
+                        ended=True,
+                        end_reason=end_reason,
+                        ended_at=call_records_store.utc_now_naive(),
+                        duration_seconds=duration,
+                        summary=transcript_summary,
+                    )
+                    if call.get("script") == "4" and transcript_summary:
+                        summary_msg = f"[AGENT CALL ENDED · {call.get('name') or call.get('caller_number') or call_sid}] {transcript_summary[:900]}"
+                        await asyncio.to_thread(
+                            record_call_summary,
+                            "agent_call",
+                            summary_msg,
+                            call_sid=call_sid,
+                            direction="outbound",
+                            caller_name=call.get("name") or "",
+                            phone_number=call.get("caller_number") or "",
+                            status="completed",
+                            details={"end_reason": end_reason, "duration_seconds": duration, "transcript": transcript_summary},
+                            triggered_by=call.get("triggered_by") or "agent",
+                        )
+                        queue_discord_message(summary_msg)
+                except Exception as exc:
+                    logger.warning("Live call finalize skipped (%s: %s)", type(exc).__name__, exc)
         stage = "done"
     except WebSocketDisconnect:
         logger.info("Twilio disconnected stream=%s stage=%s after=%.1fs",
@@ -949,18 +1043,35 @@ async def start_calls(request: Request):
     if isinstance(numbers, str):
         # One number sent as a string would otherwise be dialled per character.
         numbers = [numbers]
-    params = {"script": "2", "name": body.get("name", ""), "message": body.get("message", "")}
-    # A chat that asks for calls names itself so each answer is told back there.
+    interactive = bool(
+        body.get("interactive")
+        or body.get("agent_name")
+        or body.get("persona")
+        or body.get("instructions")
+        or body.get("opening_line")
+        or body.get("auto_reply") is False
+    )
+    track_status = bool(body.get("track_status") or interactive)
     origin = body.get("origin")
+    base_name = body.get("name", "")
+    base_message = body.get("message", "")
     status_callback = {}
-    if valid_channel(origin):
-        params["origin"] = origin
+    if track_status:
+        cb_params = {"tracked": "1", "name": base_name}
+        if valid_channel(origin):
+            cb_params["origin"] = origin
+        status_callback = {
+            "status_callback": f"{PUBLIC_BASE_URL}/call-status?" + urlencode(cb_params),
+            "status_callback_event": ["initiated", "ringing", "answered", "completed"],
+            "status_callback_method": "POST",
+        }
+    elif valid_channel(origin):
         status_callback = {
             "status_callback": f"{PUBLIC_BASE_URL}/call-status?"
-                               + urlencode({"origin": origin, "name": params["name"]}),
+                               + urlencode({"origin": origin, "name": base_name}),
             "status_callback_event": ["completed"], "status_callback_method": "POST",
         }
-    url = f"{PUBLIC_BASE_URL}/incoming-call?{urlencode(params)}"
+
     results = []
     for index, raw in enumerate(numbers):
         number = to_e164(raw)
@@ -969,9 +1080,50 @@ async def start_calls(request: Request):
             results.append({"to": raw, "error": (
                 "Not a valid phone number. Include the country code, e.g. +16175550123.")})
             continue
+        if interactive:
+            cfg_token = await asyncio.to_thread(contexts.put, {
+                "name": base_name,
+                "message": base_message,
+                "agent_name": body.get("agent_name") or "",
+                "persona": body.get("persona") or "",
+                "instructions": body.get("instructions") or "",
+                "opening_line": body.get("opening_line") or "",
+                "auto_reply": bool(body.get("auto_reply", True)),
+                "triggered_by": body.get("triggered_by") or "agent",
+                "interactive": True,
+            })
+            params = {"script": "4", "agent_cfg": cfg_token}
+            if valid_channel(origin):
+                params["origin"] = origin
+        else:
+            params = {"script": "2", "name": base_name, "message": base_message}
+            if valid_channel(origin):
+                params["origin"] = origin
+        url = f"{PUBLIC_BASE_URL}/incoming-call?{urlencode(params)}"
         try:
             call = await asyncio.to_thread(twilio_client.calls.create, to=number,
                                            from_=TWILIO_FROM_NUMBER, url=url, **status_callback)
+            if track_status and getattr(call, "sid", None):
+                await asyncio.to_thread(
+                    live_calls.start_session,
+                    call.sid,
+                    direction="outbound",
+                    phone_number=number,
+                    callee_name=base_name,
+                    agent_name=body.get("agent_name") or "",
+                    interactive=interactive,
+                    auto_reply=bool(body.get("auto_reply", True)),
+                    goal=base_message,
+                    triggered_by=body.get("triggered_by") or "agent",
+                    status="initiated",
+                )
+                await asyncio.to_thread(
+                    _persist_turn_sync,
+                    call.sid,
+                    "system",
+                    f"Outbound call initiated to {number}.",
+                    "lifecycle",
+                )
             results.append({"to": number, "sid": call.sid})
             if index < len(numbers) - 1:
                 await asyncio.sleep(15)
@@ -1024,13 +1176,34 @@ async def place_callback(callback_id):
 
 @app.post("/call-status", dependencies=[Depends(require_twilio)])
 async def outbound_call_status(request: Request):
-    """How an outbound call a chat asked for ended, when nobody answered it."""
+    """How an outbound call a chat or agent asked for progressed/ended."""
     fields = await twilio_fields(request)
+    call_sid = fields.get("CallSid", "")
+    call_status = (fields.get("CallStatus") or "").strip().lower()
     if fields.get("CallStatus") in MISSED_STATUSES:
         context = {"origin": fields.get("origin", ""), "name": fields.get("name", ""),
-                   "call_sid": fields.get("CallSid", "")}
+                   "call_sid": call_sid}
         await asyncio.to_thread(report_to_origin, context, "call.status",
                                 status=fields["CallStatus"])
+    if call_sid and call_status:
+        tracked = fields.get("tracked") == "1"
+        existing = None if tracked else await asyncio.to_thread(live_calls.get_state, call_sid)
+        if tracked or existing is not None:
+            raw_dur = fields.get("CallDuration")
+            try:
+                dur = float(raw_dur) if raw_dur not in (None, "") else None
+            except ValueError:
+                dur = None
+            is_terminal = call_status in call_records_store.TERMINAL_CALL_STATUSES
+            await asyncio.to_thread(
+                live_calls.update_status,
+                call_sid,
+                call_status,
+                duration_seconds=dur,
+                end_reason=call_status if is_terminal else None,
+            )
+            if call_status in MISSED_STATUSES or call_status == "canceled":
+                await asyncio.to_thread(_persist_turn_sync, call_sid, "system", f"Call ended with status: {call_status}.", "lifecycle")
     return Response(status_code=204)
 
 

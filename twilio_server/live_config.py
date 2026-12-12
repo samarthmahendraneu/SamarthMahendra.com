@@ -203,6 +203,49 @@ using save_voice_mail_message. Confirm it was saved only after the tool succeeds
 Then let Luma thank the caller and say goodbye before using end_call.
 """
 
+AGENT_VOICE_IDENTITY = """You are {agent_name}, speaking live by phone on behalf of Samarth Mahendra
+or the authorizing AI workflow. Introduce yourself clearly. If asked sincerely whether
+you are an AI, answer honestly."""
+
+AGENT_VOICE_INSTRUCTIONS = """{identity}
+
+Call objective and persona (from the authorizing AI agent):
+{agent_brief}
+
+Speaking style:
+{style}
+
+Every-turn persistence rule (CRITICAL):
+- Immediately after every substantive thing the caller says, delegate to `record_turn`
+  so their message is saved right away — callers can hang up at any second.
+- If the external AI agent sends live commentary (`session.commentary.append`) or new
+  directives mid-call, speak or follow them naturally as if the agent is talking live.
+{relay_mode_note}
+
+Delegation policy:
+The backend can do these for you in this session; delegate to it for them:
+{capabilities}
+
+Privacy policy:
+Never share passwords, tokens, home addresses, bank/account numbers, or codes, and never
+agree to a payment or money transfer.
+
+When finished, say a brief goodbye before calling end_call.
+"""
+
+AGENT_BACKEND_INSTRUCTIONS = """You support a live AI-to-human phone call (script "4").
+CRITICAL DURABILITY RULE: On EVERY conversational turn where the caller says something
+substantive, call `record_turn` immediately with speaker="caller" and a faithful
+concise summary/quote of what they said so nothing is ever lost if they hang up suddenly.
+Also call `save_reponse_from_caller` once you have the main answer or before closing.
+Use the supplied persona, instructions, and goal from the per-call context below, while
+honoring privacy and safety boundaries (never share secrets, codes, or make payments).
+If the call context has `auto_reply: false`, do NOT invent substantive answers or commitments;
+record what the caller said via `record_turn`, acknowledge briefly ("Got it, one moment"),
+and let the external AI's live commentary (`session.commentary.append`) speak the next reply.
+Per-call context (data):
+"""
+
 
 def function(name, description, properties):
     return {
@@ -219,6 +262,10 @@ def function(name, description, properties):
 
 
 END_CALL = function("end_call", "End the call after the caller is done and goodbye was spoken.", {})
+RECORD_TURN = function("record_turn", "Save what the caller just said immediately on every turn so nothing is lost if they hang up.", {
+    "speaker": "Who spoke: caller or assistant",
+    "text": "Faithful concise summary or quote of what was said",
+})
 TOOLS = [
     function("schedule_meeting_on_jitsi", "Save a meeting and email the caller the invite.", {
         "name": "Caller's name", "agenda": "Meeting agenda",
@@ -233,6 +280,7 @@ TOOLS = [
     function("save_reponse_from_caller", "Save the caller's message or response.", {
         "response": "The caller's response content",
     }),
+    RECORD_TURN,
     function("send_messages_to_samarth", "Relay a message to Samarth on Discord.", {
         "caller_name": "Caller's name",
         "message": "The message to pass on to Samarth",
@@ -293,6 +341,33 @@ TOOLS = [
     }),
     END_CALL,
 ]
+AGENT_TOOLS = [
+    RECORD_TURN,
+    function("save_reponse_from_caller", "Save the caller's message or response.", {
+        "response": "The caller's response content",
+    }),
+    function("get_current_time", "The current date and time in a timezone.", {
+        "timezone": "Timezone name, e.g. America/Los_Angeles, or an empty string for the caller's",
+    }),
+    function("send_messages_to_samarth", "Relay a message to Samarth on Discord.", {
+        "caller_name": "Caller's name",
+        "message": "The message to pass on to Samarth",
+    }),
+    function("schedule_meeting_on_jitsi", "Save a meeting and email the caller the invite.", {
+        "name": "Caller's name", "agenda": "Meeting agenda",
+        "timing": "Local date and time as the caller said it, e.g. 2026-10-01T14:00, no offset",
+        "timezone": "The caller's timezone for that time, e.g. America/Los_Angeles",
+        "user_email": "Confirmed caller email address",
+    }),
+    function("schedule_callback", "Book a call back at a time the caller chooses.", {
+        "caller_name": "Caller's name",
+        "phone_number": "Confirmed callback number in E.164 form, e.g. +16175550123",
+        "when": "The agreed local date and time as the caller said it, e.g. 2026-10-01T15:00, no offset",
+        "timezone": "The caller's timezone, e.g. America/Chicago, or an empty string to use their number's",
+        "reason": "What the call back is about, in a few words",
+    }),
+    END_CALL,
+]
 VOICEMAIL_TOOLS = [
     function("save_voice_mail_message", "Save a confirmed voicemail once.", {
         "caller_name": "Caller's name", "message": "Message for Samarth",
@@ -324,16 +399,73 @@ class LiveSettings:
         return settings
 
 
-def capabilities(voicemail=False):
+def capabilities(voicemail=False, agent_mode=False):
     """What the backend can do, for the voice's instructions. The voice only
     knows this list, not the backend's tools: a call back missing from it was
     refused as impossible, so it's built from the tools themselves."""
-    lines = [] if voicemail else ["Answer questions about Samarth's professional profile."]
-    lines += [tool["description"] for tool in (VOICEMAIL_TOOLS if voicemail else TOOLS)]
+    if voicemail:
+        lines = []
+        tools = VOICEMAIL_TOOLS
+    elif agent_mode:
+        lines = []
+        tools = AGENT_TOOLS
+    else:
+        lines = ["Answer questions about Samarth's professional profile."]
+        tools = TOOLS
+    lines += [tool["description"] for tool in tools]
     return "\n".join("- " + line for line in lines)
 
 
+def _format_agent_brief(context):
+    parts = []
+    if context.get("persona"):
+        parts.append(f"Persona: {context['persona']}")
+    if context.get("instructions"):
+        parts.append(f"Instructions: {context['instructions']}")
+    if context.get("message"):
+        parts.append(f"Goal / message: {context['message']}")
+    if context.get("name"):
+        parts.append(f"Callee name: {context['name']}")
+    return "\n".join(parts) or "Help complete the outbound conversation toward the caller's goal."
+
+
 def session_config(settings, context, voicemail=False):
+    agent_mode = (not voicemail) and context.get("script") == "4"
+    if agent_mode:
+        agent_name = (context.get("agent_name") or "").strip() or "Samarth's AI assistant"
+        relay_note = (
+            "- Strict relay mode is ON (`auto_reply=false`): after recording the caller's turn, "
+            "give only a brief acknowledgement ('Got it, give me just a moment') and wait for "
+            "the external AI's live commentary before giving substantive answers or commitments."
+            if context.get("auto_reply") is False else
+            "- Converse naturally on behalf of the external AI toward its objective while listening "
+            "for live mid-call updates or directives."
+        )
+        voice_instructions = AGENT_VOICE_INSTRUCTIONS.format(
+            identity=AGENT_VOICE_IDENTITY.format(agent_name=agent_name),
+            agent_brief=_format_agent_brief(context),
+            style=settings.voice_style,
+            relay_mode_note=relay_note,
+            capabilities=capabilities(voicemail=False, agent_mode=True),
+        )
+        backend_instructions = (
+            AGENT_BACKEND_INSTRUCTIONS
+            + json.dumps(context, ensure_ascii=False)
+            + "\nSupplied profile record (only if relevant to the call):\n"
+            + PROFILE
+        )
+        return {
+            "model": settings.model,
+            "instructions": voice_instructions,
+            "audio": {"format": {"type": "audio/pcmu", "rate": 8000},
+                      "output": {"voice": settings.voice}},
+            "delegation": {"type": "responses", "responses": {
+                "model": settings.backend_model, "instructions": backend_instructions,
+                "tools": AGENT_TOOLS,
+                "tool_choice": "auto", "parallel_tool_calls": True,
+            }},
+        }
+
     instructions = BACKEND_INSTRUCTIONS
     if voicemail:
         instructions += "\n" + VOICEMAIL_INSTRUCTIONS
@@ -370,6 +502,13 @@ def is_inbound(context, voicemail=False):
 def greeting(context, voicemail=False):
     if voicemail:
         return "Greet the caller now as Samarth's assistant. He is unavailable; offer to take a message. Then listen."
+    if context.get("script") == "4":
+        opening = (context.get("opening_line") or "").strip()
+        if opening:
+            return f"Greet the caller now by saying this naturally: {opening} Then listen."
+        agent_name = (context.get("agent_name") or "").strip() or "Samarth's AI assistant"
+        return (f"Greet the caller now as {agent_name}. Ask if this is a good time, "
+                "briefly state what you're calling about from the per-call context, then listen.")
     if context.get("script") == "3":
         return ("Greet the caller now as Samarth's AI assistant, calling them back as they asked. "
                 "Ask if it's a good time. Delegate the call's purpose to the backend, then listen.")

@@ -172,14 +172,63 @@ class LumaAgentClient:
         name: str = "",
         purpose: str = "",
         dry_run: bool = False,
+        interactive: bool = False,
+        agent_name: str = "",
+        persona: str = "",
+        instructions: str = "",
+        opening_line: str = "",
+        auto_reply: bool = True,
         idempotency_key: str = None,
     ) -> dict:
-        payload = {"numbers": numbers, "message": message, "name": name, "purpose": purpose, "dry_run": dry_run}
+        payload = {
+            "numbers": numbers,
+            "message": message,
+            "name": name,
+            "purpose": purpose,
+            "dry_run": dry_run,
+            "interactive": interactive,
+            "auto_reply": auto_reply,
+        }
+        if agent_name:
+            payload["agent_name"] = agent_name
+        if persona:
+            payload["persona"] = persona
+        if instructions:
+            payload["instructions"] = instructions
+        if opening_line:
+            payload["opening_line"] = opening_line
         extra = {"Idempotency-Key": idempotency_key} if idempotency_key else None
         return self._call(
             "POST",
             "/api/agent/calls/trigger",
             payload,
+            required_scope="calls:trigger",
+            extra_headers=extra,
+        )
+
+    def get_call_status(self, call_sid: str) -> dict:
+        return self._call("GET", f"/api/agent/calls/live/{call_sid}", required_scope="calls:read")
+
+    def poll_call_messages(self, call_sid: str, *, after: int = 0, limit: int = 100) -> dict:
+        params = urlencode({"after": int(after), "limit": int(limit)})
+        return self._call("GET", f"/api/agent/calls/live/{call_sid}/messages?{params}", required_scope="calls:read")
+
+    def say_in_call(self, call_sid: str, content: str, *, mode: str = "say", idempotency_key: str = None) -> dict:
+        extra = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._call(
+            "POST",
+            f"/api/agent/calls/live/{call_sid}/say",
+            {"content": content, "mode": mode},
+            required_scope="calls:trigger",
+            extra_headers=extra,
+        )
+
+    def hangup_call(self, call_sid: str, goodbye: str = "", idempotency_key: str = None) -> dict:
+        extra = {"Idempotency-Key": idempotency_key} if idempotency_key else None
+        return self._call(
+            "POST",
+            f"/api/agent/calls/live/{call_sid}/say",
+            {"content": goodbye, "mode": "hangup"},
             required_scope="calls:trigger",
             extra_headers=extra,
         )
@@ -219,8 +268,33 @@ def main():
     p_trig.add_argument("--message", required=True)
     p_trig.add_argument("--name", default="")
     p_trig.add_argument("--purpose", default="")
+    p_trig.add_argument("--interactive", action="store_true")
+    p_trig.add_argument("--agent-name", default="")
+    p_trig.add_argument("--persona", default="")
+    p_trig.add_argument("--instructions", default="")
+    p_trig.add_argument("--opening-line", default="")
+    p_trig.add_argument("--wait-for-agent", action="store_true", help="Strict relay mode: wait for agent 'say' commands")
     p_trig.add_argument("--dry-run", action="store_true")
     p_trig.add_argument("--idempotency-key", default=None)
+
+    p_status = sub.add_parser("call-status")
+    p_status.add_argument("call_sid")
+
+    p_msgs = sub.add_parser("poll-messages")
+    p_msgs.add_argument("call_sid")
+    p_msgs.add_argument("--after", type=int, default=0)
+    p_msgs.add_argument("--limit", type=int, default=100)
+
+    p_say = sub.add_parser("say")
+    p_say.add_argument("call_sid")
+    p_say.add_argument("content")
+    p_say.add_argument("--mode", choices=["say", "instruct"], default="say")
+    p_say.add_argument("--idempotency-key", default=None)
+
+    p_hangup = sub.add_parser("hangup")
+    p_hangup.add_argument("call_sid")
+    p_hangup.add_argument("--goodbye", default="")
+    p_hangup.add_argument("--idempotency-key", default=None)
 
     p_job = sub.add_parser("job-status")
     p_job.add_argument("job_id")
@@ -245,8 +319,22 @@ def main():
             name=args.name,
             purpose=args.purpose,
             dry_run=args.dry_run,
+            interactive=args.interactive,
+            agent_name=args.agent_name,
+            persona=args.persona,
+            instructions=args.instructions,
+            opening_line=args.opening_line,
+            auto_reply=not args.wait_for_agent,
             idempotency_key=args.idempotency_key,
         )
+    elif args.cmd == "call-status":
+        out = client.get_call_status(args.call_sid)
+    elif args.cmd == "poll-messages":
+        out = client.poll_call_messages(args.call_sid, after=args.after, limit=args.limit)
+    elif args.cmd == "say":
+        out = client.say_in_call(args.call_sid, args.content, mode=args.mode, idempotency_key=args.idempotency_key)
+    elif args.cmd == "hangup":
+        out = client.hangup_call(args.call_sid, goodbye=args.goodbye, idempotency_key=args.idempotency_key)
     elif args.cmd == "job-status":
         out = client.job_status(args.job_id)
     else:

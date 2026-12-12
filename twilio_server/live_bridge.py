@@ -40,9 +40,58 @@ class ResponseBatch:
     calls: dict = field(default_factory=dict)
 
 
+def _extract_content_text(content):
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, dict):
+                val = part.get("transcript") or part.get("text") or ""
+                if val:
+                    parts.append(str(val).strip())
+            elif isinstance(part, str) and part.strip():
+                parts.append(part.strip())
+        return " ".join(p for p in parts if p).strip()
+    return ""
+
+
+def extract_live_turns(event):
+    """Extract normalized (role, text, source) tuples from GPT-Live wire events."""
+    if not isinstance(event, dict):
+        return []
+    kind = event.get("type")
+    if kind in (
+        "conversation.item.input_audio_transcription.completed",
+        "session.input_audio.transcription.completed",
+        "input_audio_transcription.completed",
+    ):
+        text = str(event.get("transcript") or "").strip()
+        return [("caller", text, "live_transcript")] if text else []
+    if kind in (
+        "response.audio_transcript.done",
+        "response.output_audio_transcript.done",
+        "session.output_audio.transcript.done",
+        "session.transcript.done",
+    ):
+        text = str(event.get("transcript") or event.get("text") or "").strip()
+        return [("assistant", text, "live_transcript")] if text else []
+    if kind == "response.event":
+        inner = event.get("event") or {}
+        if inner.get("type") == "response.output_item.done":
+            item = inner.get("item") or {}
+            if item.get("type") == "message":
+                raw_role = str(item.get("role") or "assistant").lower()
+                role = "caller" if raw_role in ("user", "caller") else "assistant"
+                text = _extract_content_text(item.get("content"))
+                if text:
+                    return [(role, text, "live_message")]
+    return []
+
+
 class LiveBridge:
     def __init__(self, twilio, live, stream_sid, config, greeting, execute_tool,
-                 *, startup_timeout=10, close_timeout=15, tool_timeout=15,
+                 *, on_turn=None, startup_timeout=10, close_timeout=15, tool_timeout=15,
                  goodbye_grace=2, goodbye_quiet=1, goodbye_timeout=10,
                  mark_timeout=3, max_catchup=0.5, audio_start_timeout=1):
         self.twilio = twilio
@@ -51,6 +100,7 @@ class LiveBridge:
         self.config = config
         self.greeting = greeting
         self.execute_tool = execute_tool
+        self.on_turn = on_turn
         self.startup_timeout = startup_timeout
         self.close_timeout = close_timeout
         self.tool_timeout = tool_timeout
@@ -86,6 +136,7 @@ class LiveBridge:
         self.final_usage = None
         self.close_reason = None
         self.session_id = None
+        self.end_trigger = "unknown"
         self.end_mark = "live_goodbye_" + event_id()
 
     async def send(self, event):
@@ -113,6 +164,45 @@ class LiveBridge:
             "delegation_id": None, "content": content,
         })
         return True
+
+    async def instruct(self, content):
+        """Append a live steering directive from the application or external AI agent."""
+        if self.closing or not self.ready.is_set():
+            return False
+        eid = event_id()
+        self.optional_events.add(eid)
+        await self.send({
+            "type": "session.instructions.append", "event_id": eid,
+            "delegation_id": None, "content": content,
+        })
+        return True
+
+    def request_hangup(self):
+        """Trigger a clean goodbye drain and call hangup if not already closing."""
+        if self.closing or self.end_task is not None:
+            return False
+        self.end_task = asyncio.create_task(self.finish_goodbye())
+        return True
+
+    def _turn_done(self, task):
+        self.workers.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.warning("Turn callback failed (%s: %s)", type(task.exception()).__name__, task.exception())
+
+    async def _deliver_turn(self, role, text, source):
+        if self.on_turn is None:
+            return
+        res = self.on_turn(role, text, source)
+        if asyncio.iscoroutine(res):
+            await res
+
+    def emit_turns(self, event):
+        if self.on_turn is None:
+            return
+        for role, text, source in extract_live_turns(event):
+            task = asyncio.create_task(self._deliver_turn(role, text, source))
+            self.workers.add(task)
+            task.add_done_callback(self._turn_done)
 
     async def read_twilio(self):
         async for raw in self.twilio.iter_text():
@@ -197,6 +287,7 @@ class LiveBridge:
                     })
             elif kind == "response.event":
                 self.handle_response(event)
+                self.emit_turns(event)
             elif kind == "session.closed":
                 self.final_usage = event.get("usage")
                 self.close_reason = event.get("reason")
@@ -216,6 +307,8 @@ class LiveBridge:
                 # A rejected tool result/continuation can strand a call. Do not
                 # retry side effects or silently leave the caller waiting.
                 raise RuntimeError("OpenAI rejected a Live command")
+            else:
+                self.emit_turns(event)
 
     def handle_response(self, envelope):
         inner = envelope["event"]
@@ -354,6 +447,7 @@ class LiveBridge:
                 ready.result()
                 done, _ = await asyncio.wait(tasks[:-1], return_when=asyncio.FIRST_COMPLETED)
             trigger = ",".join(sorted(labels.get(id(t), "?") for t in done))
+            self.end_trigger = trigger
             logger.info("Call ending stream=%s trigger=%s after=%.1fs",
                         self.stream_sid, trigger, time.monotonic() - started)
             for task in done:
