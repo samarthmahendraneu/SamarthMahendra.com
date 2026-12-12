@@ -650,6 +650,24 @@ def make_tool_executor(context, voicemail=False, asked=None):
     channel = context.get("channel")
     call_sid = context.get("call_sid") or ""
 
+    def _recent_agent_updates():
+        if not call_sid or context.get("script") != "4":
+            return []
+        try:
+            turns = live_calls.list_turns(call_sid, after=0, limit=100).get("messages") or []
+        except Exception:
+            return []
+        updates = [
+            {
+                "seq": t.get("seq"),
+                "mode": (t.get("metadata") or {}).get("mode", "say"),
+                "text": t.get("text", ""),
+            }
+            for t in turns
+            if t.get("role") == "agent" and t.get("text")
+        ]
+        return updates[-5:]
+
     async def execute(name, call_id, args):
         schema = schemas.get(name)
         if schema is None:
@@ -670,7 +688,12 @@ def make_tool_executor(context, voicemail=False, asked=None):
             raw_speaker = (args.get("speaker") or "caller").lower()
             speaker = "assistant" if raw_speaker == "assistant" else "caller"
             saved = await asyncio.to_thread(_persist_turn_sync, call_sid, speaker, args["text"], "record_turn")
-            return {"status": "saved", "seq": saved["seq"] if saved else 0}
+            out = {"status": "saved", "seq": saved["seq"] if saved else 0}
+            updates = await asyncio.to_thread(_recent_agent_updates)
+            if updates:
+                out["mid_call_agent_updates"] = updates
+                out["note"] = "Call is already in progress; continue from these latest agent updates without repeating the opening script."
+            return out
         if name == "get_current_time":
             try:
                 return current_time(args["timezone"], context)
@@ -782,7 +805,12 @@ def make_tool_executor(context, voicemail=False, asked=None):
             relayed = await asyncio.to_thread(relay_caller_response, context, args["response"])
             await asyncio.to_thread(report_to_origin, context, "call.response",
                                     response=args["response"])
-            return relay_status(message_id, relayed)
+            res = relay_status(message_id, relayed)
+            updates = await asyncio.to_thread(_recent_agent_updates)
+            if updates:
+                res["mid_call_agent_updates"] = updates
+                res["note"] = "Call is already in progress; continue from these latest agent updates without repeating the opening script."
+            return res
         else:
             # mongo_tool expects (call_id, args), not three positional strings.
             message_id = await asyncio.to_thread(mongo_tool.save_voice_mail_message, call_id, args)

@@ -70,6 +70,8 @@ anyone's personal details, and never agree to a payment, transfer, or install on
 his behalf. If a caller asks for any of that, or says they are from a government
 office, bank, or tech support, stay calm and polite and delegate to the backend.
 
+Introduce yourself only once at the start of the call; never re-greet or restart
+the opening when relaying a mid-call update.
 When the caller is finished, say a brief goodbye before requesting call closure.
 """
 
@@ -222,6 +224,13 @@ Every-turn persistence rule (CRITICAL):
   directives mid-call, speak or follow them naturally as if the agent is talking live.
 {relay_mode_note}
 
+Conversation continuity rule (CRITICAL):
+- Greet and introduce yourself ONLY ONCE at the very start of the call.
+- Once the call is underway, NEVER re-greet, re-introduce yourself, or restart the
+  opening script when relaying mid-call commentary (`session.commentary.append`) or
+  receiving new instructions (`session.instructions.append`). Simply continue the live
+  conversation naturally from where it left off.
+
 Delegation policy:
 The backend can do these for you in this session; delegate to it for them:
 {capabilities}
@@ -240,6 +249,10 @@ concise summary/quote of what they said so nothing is ever lost if they hang up 
 Also call `save_reponse_from_caller` once you have the main answer or before closing.
 Use the supplied persona, instructions, and goal from the per-call context below, while
 honoring privacy and safety boundaries (never share secrets, codes, or make payments).
+Never ask the voice to re-greet, re-introduce itself, or restart the opening script
+once the call has started. If a tool returns `mid_call_agent_updates`, treat them as
+the latest live messages already spoken by the authorizing AI and continue from them
+rather than repeating the original message.
 If the call context has `auto_reply: false`, do NOT invent substantive answers or commitments;
 record what the caller said via `record_turn`, acknowledge briefly ("Got it, one moment"),
 and let the external AI's live commentary (`session.commentary.append`) speak the next reply.
@@ -505,14 +518,18 @@ def greeting(context, voicemail=False):
     if context.get("script") == "4":
         opening = (context.get("opening_line") or "").strip()
         if opening:
-            return f"Greet the caller now by saying this naturally: {opening} Then listen."
+            return (f"Once only, to open the call right now, greet the caller by saying naturally: "
+                    f"{opening} Then listen. Never repeat this opening greeting later in the call.")
         agent_name = (context.get("agent_name") or "").strip() or "Samarth's AI assistant"
-        return (f"Greet the caller now as {agent_name}. Ask if this is a good time, "
-                "briefly state what you're calling about from the per-call context, then listen.")
+        return (f"Once only, to open the call right now, greet the caller as {agent_name}. Ask if this "
+                "is a good time, briefly state what you're calling about from the per-call context, "
+                "then listen. Never repeat this opening greeting later in the call.")
     if context.get("script") == "3":
         return ("Greet the caller now as Samarth's AI assistant, calling them back as they asked. "
-                "Ask if it's a good time. Delegate the call's purpose to the backend, then listen.")
+                "Ask if it's a good time. Delegate the call's purpose to the backend, then listen. "
+                "Do not repeat this greeting later in the call.")
     if context.get("script") == "2" or context.get("message"):
         return ("Greet the caller now as Samarth's AI assistant calling on his behalf. "
-                "Ask if this is a good time. Delegate the call's purpose to the backend, then listen.")
+                "Ask if this is a good time. Delegate the call's purpose to the backend, then listen. "
+                "Do not repeat this greeting later in the call.")
     return "Greet the caller now as Samarth's assistant, then ask who is calling and what the call is about. Listen."

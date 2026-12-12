@@ -21,7 +21,33 @@ POLL_INTERVAL = 0.5
 # (roughly 4 characters a token, leaving room for the fixed wording).
 MAX_QUESTION_CHARS = 240
 MAX_REPLY_CHARS = 900
+MAX_AGENT_SAY_CHARS = 700
 MAX_DETAIL_CHARS = 300
+
+
+def agent_say_commentary(text):
+    return (
+        "Mid-call reply from the authorizing AI agent (the call is already in progress — "
+        "do NOT re-greet, re-introduce yourself, or repeat the opening script). "
+        "Continue the live conversation naturally by telling the caller right now: "
+        + clip(text, MAX_AGENT_SAY_CHARS)
+    )
+
+
+def agent_instruct_directive(text):
+    return (
+        "Mid-call instruction update (the call is already in progress — do NOT re-greet, "
+        "re-introduce yourself, or restart the opening script; apply this going forward): "
+        + clip(text, MAX_AGENT_SAY_CHARS)
+    )
+
+
+def agent_hangup_commentary(goodbye):
+    return (
+        "The call is ending now (do NOT re-greet or restart the script). "
+        "Say this brief goodbye naturally and stop: "
+        + clip(goodbye, MAX_AGENT_SAY_CHARS)
+    )
 
 
 def clip(text, limit):
@@ -80,6 +106,10 @@ async def watch_call(bridge, channel, events, questions, interval=POLL_INTERVAL)
     while not bridge.closing:
         try:
             await asyncio.to_thread(events.mark_live, channel)
+            greeting_sent = getattr(bridge, "greeting_sent", None)
+            if greeting_sent is not None and not greeting_sent.is_set():
+                await asyncio.sleep(interval)
+                continue
             batch = await asyncio.to_thread(events.read, channel, cursor)
         except Exception as exc:
             # A Redis blip must not end the call; try again next tick.
@@ -87,22 +117,22 @@ async def watch_call(bridge, channel, events, questions, interval=POLL_INTERVAL)
             batch = []
         for event_id, kind, data in batch:
             if kind == "agent.say":
-                text = clip(data.get("content") or "", MAX_REPLY_CHARS)
-                if text and not await bridge.say(text):
+                raw = str(data.get("content") or "").strip()
+                if raw and not await bridge.say(agent_say_commentary(raw)):
                     break
                 cursor = event_id
                 logger.info("Delivered external agent speech live")
                 continue
             if kind == "agent.instruct":
-                text = clip(data.get("content") or "", MAX_REPLY_CHARS)
-                if text and not await bridge.instruct(text):
+                raw = str(data.get("content") or "").strip()
+                if raw and not await bridge.instruct(agent_instruct_directive(raw)):
                     break
                 cursor = event_id
                 logger.info("Delivered external agent instruction live")
                 continue
             if kind == "agent.hangup":
-                goodbye = clip(data.get("content") or "", MAX_REPLY_CHARS)
-                if goodbye and not await bridge.say(goodbye):
+                raw = str(data.get("content") or "").strip()
+                if raw and not await bridge.say(agent_hangup_commentary(raw)):
                     break
                 cursor = event_id
                 bridge.request_hangup()

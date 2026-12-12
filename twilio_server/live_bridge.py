@@ -114,6 +114,7 @@ class LiveBridge:
         # OpenAI refuses must not hang up on a caller mid-conversation.
         self.optional_events = set()
         self.ready = asyncio.Event()
+        self.greeting_sent = asyncio.Event()
         self.audio_flowing = asyncio.Event()
         self.closed = asyncio.Event()
         self.hangup = asyncio.Event()
@@ -276,6 +277,7 @@ class LiveBridge:
                         "type": "session.instructions.append", "event_id": event_id(),
                         "delegation_id": None, "content": self.greeting,
                     })
+                    self.greeting_sent.set()
             elif kind == "session.output_audio.delta":
                 if not self.closing and not self.playback_finished:
                     payload = event["delta"]

@@ -148,9 +148,23 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("OpenClaw Agent", config["instructions"])
         self.assertIn("record_turn", config["delegation"]["responses"]["instructions"])
         self.assertIn("auto_reply=false", config["instructions"])
+        self.assertIn("NEVER re-greet", config["instructions"])
+        self.assertIn("Never ask the voice to re-greet", config["delegation"]["responses"]["instructions"])
         for tool in config["delegation"]["responses"]["tools"]:
             self.assertIn(tool["description"], config["instructions"])
-        self.assertIn("OpenClaw calling for Samarth", greeting(ctx))
+        hello = greeting(ctx)
+        self.assertIn("OpenClaw calling for Samarth", hello)
+        self.assertIn("Never repeat this opening greeting", hello)
+
+    def test_agent_commentary_helpers_frame_mid_call_and_stay_under_limit(self):
+        huge = "word " * 1000
+        say_msg = call_events.agent_say_commentary(huge)
+        inst_msg = call_events.agent_instruct_directive(huge)
+        bye_msg = call_events.agent_hangup_commentary(huge)
+        for msg in (say_msg, inst_msg, bye_msg):
+            self.assertIn("do NOT re-greet", msg)
+            self.assertLess(len(msg), 1400)
+            self.assertIn("…", msg)
 
     def test_extract_live_turns_captures_transcript_and_message_items(self):
         self.assertEqual(
@@ -592,7 +606,8 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(bridge.run())
         await until(lambda: live.sent)
         live.feed({"type": "session.started", "session": {"id": "live-agent"}})
-        await bridge.ready.wait()
+        await bridge.greeting_sent.wait()
+        self.assertIn("session.instructions.append", [e["type"] for e in live.sent])
         self.assertTrue(await bridge.instruct("Pivot to asking for their email"))
         self.assertEqual(live.sent[-1]["type"], "session.instructions.append")
         self.assertEqual(live.sent[-1]["content"], "Pivot to asking for their email")
@@ -609,8 +624,10 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         redis = MemoryRedis()
         ev = EventStream(redis)
         channel = "call:CA_WATCH_1"
+        greeting_sent = asyncio.Event()
         bridge = SimpleNamespace(
             closing=False,
+            greeting_sent=greeting_sent,
             say=AsyncMock(return_value=True),
             instruct=AsyncMock(return_value=True),
             request_hangup=unittest.mock.Mock(return_value=True),
@@ -620,13 +637,19 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         ev.publish(channel, "agent.hangup", content="Goodbye!")
 
         watcher = asyncio.create_task(call_events.watch_call(bridge, channel, ev, questions=None, interval=0.01))
+        await asyncio.sleep(0.03)
+        # Early queued agent relays must wait until the opening greeting has been sent.
+        bridge.say.assert_not_awaited()
+        self.assertTrue(ev.is_live(channel))
+
+        greeting_sent.set()
         await until(lambda: bridge.request_hangup.call_count == 1)
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)
 
-        bridge.say.assert_any_await("Hello from agent")
-        bridge.instruct.assert_awaited_once_with("Confirm their timezone")
-        bridge.say.assert_any_await("Goodbye!")
+        bridge.say.assert_any_await(call_events.agent_say_commentary("Hello from agent"))
+        bridge.instruct.assert_awaited_once_with(call_events.agent_instruct_directive("Confirm their timezone"))
+        bridge.say.assert_any_await(call_events.agent_hangup_commentary("Goodbye!"))
         bridge.request_hangup.assert_called_once()
 
 
