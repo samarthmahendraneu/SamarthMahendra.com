@@ -24,6 +24,7 @@ from twilio.twiml.voice_response import Connect, VoiceResponse
 load_dotenv()
 
 import call_screening
+import call_records_store
 from call_intake import IntakeDrafts
 import mongo_tool
 import worker_client
@@ -183,6 +184,16 @@ jobs = JobStore(contexts.redis, enqueue=lambda job_id: worker_client.enqueue_job
 callbacks = CallbackStore.from_env(contexts.redis, os.environ)
 screener = call_screening.CallScreener.from_env(contexts.redis, twilio_client, os.environ)
 drafts = IntakeDrafts(contexts.redis)
+call_records = call_records_store.CallRecordsStore(lambda: getattr(mongo_tool, "db", None))
+
+
+def record_call_summary(kind, discord_summary, **kwargs):
+    """Best-effort normalized audit/summary persistence; never interrupts a live call."""
+    try:
+        return call_records.record(kind, discord_summary, **kwargs)
+    except Exception as exc:
+        logger.warning("Call summary not saved (%s: %s)", type(exc).__name__, exc)
+        return None
 # A caller ID showing one of these, or sharing their first six digits, is spoofed.
 OWN_NUMBERS = [TWILIO_FROM_NUMBER] + [n.strip() for n in os.getenv("SCREENING_OWN_NUMBERS", "").split(",") if n.strip()]
 # 1 sends Samarth a screening note for every inbound call, not just risky ones.
@@ -218,6 +229,23 @@ def schedule_meeting(args, moment, channel=None):
                  "See you there!\n\nLuma, Samarth's AI assistant"),
     }, channel, announce="always", label=f"emailing the meeting invite to {args['user_email']}")
     # Samarth's own copies, in his time too: bookkeeping the caller needn't hear about.
+    discord_summary = (
+        f"Meeting scheduled with {args['name']}, {args['user_email']} on {for_samarth}, "
+        f"{moment:%B} {moment.day} for {args['agenda']}. Meeting link: {meeting_url}"
+    )
+    record_call_summary(
+        "meeting",
+        discord_summary,
+        caller_name=args["name"],
+        status="scheduled",
+        details={
+            "meeting_id": meeting_id,
+            "user_email": args["user_email"],
+            "agenda": args["agenda"],
+            "timing": moment.isoformat(),
+            "meeting_url": meeting_url,
+        },
+    )
     copies = [
         start_job("email.send", {
             "to": SAMARTH_EMAIL, "subject": f"Meeting booked with {args['name']}",
@@ -225,9 +253,7 @@ def schedule_meeting(args, moment, channel=None):
                      f"What: {args['agenda']}\nWhen: {for_samarth}, {moment:%B} {moment.day}\n"
                      f"Join: {meeting_url}"),
         }, announce="never", label="emailing Samarth his copy of the meeting"),
-        start_job("discord.send", {"content": (
-            f"Meeting scheduled with {args['name']}, {args['user_email']} on {for_samarth}, "
-            f"{moment:%B} {moment.day} for {args['agenda']}. Meeting link: {meeting_url}")},
+        start_job("discord.send", {"content": discord_summary},
             announce="never", label="telling Samarth about the meeting on Discord"),
     ]
     if invite is None or None in copies:
@@ -260,6 +286,14 @@ def relay_status(message_id, relayed):
 def relay_message_to_samarth(call_id, args, channel=None):
     message_id = mongo_tool.save_relayed_message(call_id, args)
     content = f"Phone message from {args['caller_name'] or 'a caller'}: {args['message']}"
+    record_call_summary(
+        "relay",
+        content,
+        call_sid=call_id,
+        caller_name=args.get("caller_name") or "",
+        status="relayed",
+        details={"message_id": message_id, "message": args.get("message")},
+    )
     return relay_status(message_id, queue_discord_message(content, channel))
 
 
@@ -268,7 +302,18 @@ def relay_caller_response(context, response):
     who = context.get("name") or "A caller"
     asked = context.get("message")
     about = f' to "{asked}"' if asked else ""
-    return queue_discord_message(f"Reply from {who}{about}: {response}", context.get("channel"))
+    summary_text = f"Reply from {who}{about}: {response}"
+    record_call_summary(
+        "caller_reply",
+        summary_text,
+        call_sid=context.get("call_sid") or "",
+        direction="outbound",
+        caller_name=context.get("name") or "",
+        phone_number=context.get("caller_number") or "",
+        status="relayed",
+        details={"prompt": asked, "response": response},
+    )
+    return queue_discord_message(summary_text, context.get("channel"))
 
 
 def report_to_origin(context, kind, **data):
@@ -329,9 +374,21 @@ def book_callback(args, channel=None):
                    f"back as you asked, about {reason}. Please call this number back when it suits "
                    "you. Goodbye."),
         when=moment.timestamp(), source="request", origin=channel, tz=zone_name)
-    queue_discord_message(f"Luma will call {name or 'a caller'} ({args['phone_number']}) back "
-                          f"on {callbacks.when_for_samarth(record)}, {moment:%B} {moment.day} "
-                          f"about: {reason}")
+    callback_summary = (
+        f"Luma will call {name or 'a caller'} ({args['phone_number']}) back "
+        f"on {callbacks.when_for_samarth(record)}, {moment:%B} {moment.day} "
+        f"about: {reason}"
+    )
+    record_call_summary(
+        "callback",
+        callback_summary,
+        direction="callback",
+        caller_name=name or "",
+        phone_number=args["phone_number"],
+        status="scheduled",
+        details={"callback_id": record["id"], "reason": reason, "when": moment.isoformat(), "timezone": zone_name},
+    )
+    queue_discord_message(callback_summary)
     booked = {"status": "scheduled", "callback_id": record["id"], "when": timezones.readable(moment),
               "timezone": zone_name, "message": "Booked. If they miss it, it is tried again later."}
     if source == "number":
@@ -390,15 +447,28 @@ def intake_text(call, intake, status="complete", verdict=None):
 def record_intake(call, intake, status="complete", verdict=None):
     """Save an incoming caller's intake and post it; the post is queued even if saving fails.
     Only a complete intake reports a failed post into the call: the others run after it."""
+    phone = (call.get("screening") or {}).get("number") or call.get("number") or call.get("caller_number")
     try:
         intake_id = mongo_tool.save_call_intake(call.get("call_sid", ""), {
-            "number": (call.get("screening") or {}).get("number") or call.get("number") or call.get("caller_number"),
+            "number": phone,
             "status": status, **intake})
     except Exception as exc:
         logger.warning("Call intake not saved (%s: %s)", type(exc).__name__, exc)
         intake_id = None
+    summary_text = intake_text(call, intake, status, verdict)
+    record_call_summary(
+        "intake",
+        summary_text,
+        call_sid=call.get("call_sid", ""),
+        direction="inbound",
+        caller_name=intake.get("caller_name") or "",
+        phone_number=phone or "",
+        status=status,
+        risk_level=(verdict or {}).get("level"),
+        details={"intake_id": intake_id, **intake},
+    )
     channel = call.get("channel") if status == "complete" else None
-    relayed = queue_discord_message(intake_text(call, intake, status, verdict), channel)
+    relayed = queue_discord_message(summary_text, channel)
     return intake_id, relayed
 
 
@@ -512,6 +582,17 @@ def screening_report(call, claims=None, ended_early=False):
     except Exception as exc:
         logger.warning("Screening report not saved (%s: %s)", type(exc).__name__, exc)
         report_id = None
+    record_call_summary(
+        "screening",
+        text,
+        call_sid=call.get("call_sid", ""),
+        direction="inbound",
+        caller_name=(claims or {}).get("caller_name") or "",
+        phone_number=screening.get("number") or "",
+        status="ended_early" if ended_early else "reported",
+        risk_level=verdict["level"],
+        details={"report_id": report_id, "verdict": verdict, "claims": claims or {}, "ended_early": ended_early},
+    )
     relayed = queue_discord_message(text, None if ended_early else call.get("channel"))
     return verdict, report_id, relayed
 
@@ -674,6 +755,21 @@ def make_tool_executor(context, voicemail=False, asked=None):
         else:
             # mongo_tool expects (call_id, args), not three positional strings.
             message_id = await asyncio.to_thread(mongo_tool.save_voice_mail_message, call_id, args)
+            vm_summary = (
+                f"Voicemail from {args.get('caller_name') or 'a caller'} "
+                f"({args.get('phone_no') or 'no number'}): {args.get('message') or ''}"
+            )
+            await asyncio.to_thread(
+                record_call_summary,
+                "voicemail",
+                vm_summary,
+                call_sid=call_id,
+                direction="inbound",
+                caller_name=args.get("caller_name") or "",
+                phone_number=args.get("phone_no") or "",
+                status="saved",
+                details={"message_id": message_id, "message": args.get("message")},
+            )
         return {"status": "saved", "message_id": message_id}
 
     return execute
@@ -994,7 +1090,19 @@ async def callback_status(request: Request):
         return Response(status_code=204)
     if outcome:
         logger.info("Callback %s outcome=%s", record["id"], outcome)
-        queue_discord_message(callback_notice(record, outcome))
+        notice = callback_notice(record, outcome)
+        await asyncio.to_thread(
+            record_call_summary,
+            "callback",
+            notice,
+            call_sid=fields.get("CallSid", ""),
+            direction="callback",
+            caller_name=record.get("name") or "",
+            phone_number=record.get("to") or "",
+            status=outcome,
+            details={"callback_id": record.get("id"), "attempts": record.get("attempts")},
+        )
+        queue_discord_message(notice)
     return Response(status_code=204)
 
 

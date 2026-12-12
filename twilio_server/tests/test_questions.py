@@ -577,7 +577,7 @@ class SharedModuleTests(unittest.TestCase):
         # (pythonserver) deploy from separate folders, so each carries a copy.
         # Letting them drift is how one side stops understanding the other.
         for name in ("question_store.py", "events.py", "jobs.py", "callbacks.py", "timezones.py",
-                     "redis_pool.py"):
+                     "redis_pool.py", "call_records_store.py"):
             with self.subTest(name):
                 self.assertEqual((REPO / "twilio_server" / name).read_text(),
                                  (REPO / "pythonserver" / name).read_text(),

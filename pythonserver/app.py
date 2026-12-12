@@ -10,7 +10,10 @@ from celery import Celery
 from dotenv import load_dotenv
 
 from celery_worker import celery_app  # noqa: F401 -- also configures logging
+import celery_worker
 import chat_agent
+import agent_routes
+import job_handlers
 
 STREAM_ID = re.compile(r"\d{1,20}-\d{1,20}")
 # Longer than any real question; each message is a model call.
@@ -711,3 +714,14 @@ async def github_stats_proxy(usernames: str = None):
     response_payload = dict(payload)
     response_payload["cached"] = False
     return JSONResponse(response_payload)
+
+
+app.include_router(
+    agent_routes.create_router(
+        redis_getter=lambda: getattr(celery_worker, "redis_client", None),
+        db_getter=lambda: getattr(mongo_tool, "db", None),
+        jobs_getter=lambda: getattr(celery_worker, "jobs", None),
+        place_calls_fn=job_handlers.place_calls,
+        send_discord_fn=job_handlers.send_discord,
+    )
+)

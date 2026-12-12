@@ -1,0 +1,19 @@
+# Private keys & secrets (never commit agent credentials or .env files)
+*.pem
+*.key
+.agent-keys/
+.env
+.env.*
+!.env.example
+!twilio_server/.env.example
+
+# Python / caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# OS & Render artifacts
+.DS_Store
+.render-bin/
