@@ -8,128 +8,158 @@
 
   const SERVER_URL = 'https://samarthmahendra-github-io.onrender.com';
 
-  const DECK_STORAGE_KEY = 'luma_starter_deck_v1';
+  const DECK_STORAGE_KEY = 'luma_starter_deck_v2';
 
   const starterPool = [
-    // 1. Recruiter & Executive Overview (10)
-    'Give me a recruiter-friendly overview of Samarth’s background.',
-    'Which of Samarth’s projects best illustrate fit for frontier AI labs?',
-    'Assess Samarth’s readiness for senior backend & infrastructure roles.',
-    'Summarize Samarth’s career arc from DSCE and Draup to NEU and AWS.',
-    'What sets Samarth’s systems engineering background apart from peers?',
-    'How does Samarth pair low-level systems rigor with polished product UI?',
-    'Give me a 60-second hiring manager brief on Samarth Mahendra.',
-    'Where can I download Samarth’s resume or inspect his GitHub profile?',
-    'Walk through Samarth’s core focus areas: systems vs applied AI.',
-    'How can recruiters contact or schedule a meeting with Samarth?',
+    // 1. Google (4)
+    'How does Samarth’s systems background fit Google Cloud & Borg-scale infrastructure teams?',
+    'Explain how Maglev consistent hashing in Tetrux compares to Google’s Maglev load balancer.',
+    'Which of Samarth’s distributed systems & ML infra projects best align with Google SWE roles?',
+    'How does Samarth’s work across AWS IAM and Orion prepare him for Google Security & Systems?',
 
-    // 2. AWS IAM & Cloud Security (10)
-    'What is Samarth building as an SDE on AWS IAM in Seattle?',
-    'How does AWS IAM experience translate to large-scale auth systems?',
-    'Summarize Samarth’s distributed access control & cloud security work.',
-    'What cloud tooling does Samarth ship with across AWS, Docker, and K8s?',
-    'How does Samarth use OpenTelemetry, Istio, and Terraform in production?',
-    'What reliability patterns has Samarth applied to multi-tenant backends?',
-    'Explain Samarth’s approach to low-latency authorization checks.',
-    'What backend languages and frameworks does Samarth use in production?',
-    'How does Samarth handle observability and alerting in cloud services?',
-    'What makes Samarth effective on mission-critical identity infrastructure?',
+    // 2. Apple (4)
+    'How does Samarth’s macOS Swift work on Bitmoji Dock showcase fit for Apple OS & AI teams?',
+    'Evaluate Samarth’s privacy-first AWS IAM & local-first AI craft for Apple Engineering.',
+    'Compare Samarth’s Rust systems & Ableton Live 12 C++/TS tooling to Apple Core Audio & Cloud.',
+    'How does Samarth balance low-level C++23 performance with Apple-level product polish?',
 
-    // 3. Rust Systems: Tetrux, S3 Hive & Simple Rust (10)
-    'Explain how Tetrux works as a zero-dependency Rust L4 load balancer.',
-    'How does Tetrux leverage thread-per-core kqueue/epoll and AF_XDP?',
-    'What Maglev and P2C routing strategies did Samarth implement in Tetrux?',
-    'Tell me about S3 Hive: peer-to-peer S3-compatible storage in Rust.',
-    'How does S3 Hive handle encrypted replication and self-healing shards?',
-    'What is Simple Rust v1.0, and how does it avoid unsafe Rust code?',
-    'Why build an indentation-based Rust compiler frontend from scratch?',
-    'Compare Samarth’s three flagship Rust builds: Tetrux, S3 Hive, Simple Rust.',
-    'What zero-copy networking concepts did Samarth apply with UMEM & io_uring?',
-    'Why did Samarth choose Rust for his L4 LB, storage, and compiler builds?',
+    // 3. Meta (4)
+    'How does Samarth’s Draup scale (100+ APIs, 5x faster queries) translate to Meta Infra roles?',
+    'Explain how ButterDB B-Tree & WAL durability connect to Meta database & storage teams.',
+    'How does Tetrux thread-per-core L4 load balancing map to Meta Katran & edge networking?',
+    'Walk through Samarth’s high-throughput production backend readiness for Meta E4/E5 interviews.',
 
-    // 4. C++23 & Distributed Runtimes (10)
-    'Walk through Orion, Samarth’s Ray-inspired C++23 distributed runtime.',
-    'How do futures and object references work inside the Orion runtime?',
-    'Explain Orion’s gRPC worker orchestration and distributed scheduler.',
-    'How does Samarth apply modern C++23 features to systems runtimes?',
-    'What lessons from Ray shaped Samarth’s architecture for Orion?',
-    'How does Samarth profile and diagnose C++ memory & latency bottlenecks?',
-    'Compare Samarth’s distributed task runtime work in C++23 vs Python.',
-    'What fault-tolerance patterns govern task execution in Orion?',
-    'Where can I read Samarth’s deep dive on building Orion from scratch?',
-    'How does Samarth benchmark distributed RPC throughput in C++23?',
+    // 4. OpenAI (4)
+    'How does Samarth’s real-time Luma GPT-Live WebSocket bridge align with OpenAI Applied AI roles?',
+    'Evaluate Orion (Ray-inspired C++23 distributed runtime) for OpenAI training & inference infra.',
+    'How does Samarth orchestrate low-latency function-calling agents relevant to OpenAI Platform?',
+    'Summarize Samarth’s Triton/ONNX MLInfra and distributed scheduler experience for OpenAI.',
 
-    // 5. Storage Engines & Databases (10)
-    'What storage engine internals did Samarth build inside ButterDB?',
-    'How do B-Tree pages, buffer pool eviction, and WAL durability work in ButterDB?',
-    'Explain MetaPruning’s hierarchical interval-tree lakehouse pruning.',
-    'How did Samarth trace the 57% MongoDB 4.4 WiredTiger TTL cursor regression?',
-    'Summarize Samarth’s direction-aware patch idea for Zigzagged Deletes.',
-    'Compare B-Trees vs LSM trees from Samarth’s Modern Storage Engines essay.',
-    'How does Samarth design metadata indexing when lakehouse file counts grow?',
-    'What hands-on database tuning experience does Samarth have with Postgres?',
-    'How has Samarth used Redis, MongoDB, and Elasticsearch in real workloads?',
-    'Explain Samarth’s understanding of MVCC, query planning, and partitioning.',
+    // 5. Anthropic (4)
+    'How does Samarth’s safety-checked Luma voice & screening design align with Anthropic roles?',
+    'Explain how Orion C++23 distributed futures & object references map to Anthropic compute infra.',
+    'How does Samarth use Claude & zero-trust verification in ways relevant to Anthropic Security?',
+    'Which of Samarth’s Rust & C++23 systems builds best demonstrate rigor for Anthropic Systems?',
 
-    // 6. Applied AI, Luma & Creative Tools (10)
-    'How does Luma AI’s real-time voice & chat pipeline work under the hood?',
-    'What roles do FastAPI, Redis, Twilio WebSockets, and Celery play in Luma?',
-    'Can I call Luma on the live voice line at (833) 970-3274 right now?',
-    'Tell me about Samarth’s AI Copilot extension for Ableton Live 12.',
-    'How does Ableton Copilot generate MIDI clips directly in the right-click menu?',
-    'What is Bitmoji Dock, the macOS Swift AI companion built with Claude & Gemini?',
-    'How does Secret Hitler AI orchestrate 5+ GPT-5 agents in social deduction?',
-    'How does Samarth design low-latency function-calling agents and RAG loops?',
-    'Compare Samarth’s orchestration of OpenAI and Gemini across his AI builds.',
-    'What UX details make Samarth’s applied AI projects feel responsive and native?',
+    // 6. NVIDIA (4)
+    'Tell me about Samarth’s 60x CuPy GPU speedup and how it prepares him for NVIDIA systems roles.',
+    'How does Orion’s C++23 runtime & MLInfra Triton/ONNX work map to NVIDIA inference stacks?',
+    'Explain Samarth’s kernel-bypass networking (AF_XDP, UMEM, io_uring) for NVIDIA NIC/DPDK teams.',
+    'Why does Samarth’s mix of C++23, Rust, and CUDA-ecosystem profiling suit NVIDIA Engineering?',
 
-    // 7. Draup Scale, Data Pipelines & ML Infra (10)
-    'Tell me about Samarth’s impact as Associate SDE at Draup in Bengaluru.',
-    'How did Samarth scale 100+ APIs across Django, Postgres, and Elasticsearch?',
-    'How did Samarth achieve ~5x faster query aggregations at Draup?',
-    'How did Redis caching cut load times by 70% during his Draup internship?',
-    'How did Datadog observability speed up backend operations by 40% at Draup?',
-    'Explain JobHarvestor’s Kafka ingestion, K8s workers, URL dedup, and DLQ.',
-    'What does MLInfra do with Triton, ONNX conversion, FastAPI, and GCP?',
-    'How does Samarth trace distributed pipelines end-to-end with OpenTelemetry?',
-    'What API migration challenges did Samarth own at Draup’s data platform?',
-    'Compare Draup’s production Python/Celery stack with Samarth’s systems projects.',
+    // 7. Netflix (4)
+    'How does Samarth’s AWS IAM access-control & resiliency work fit Netflix Cloud Platform?',
+    'Compare Tetrux zero-dependency Rust L4 load balancing to Netflix edge & traffic infra.',
+    'How does Samarth’s Redis caching (70% faster loads) & observability work suit Netflix?',
+    'Summarize Samarth’s distributed microservice ownership for high-autonomy Netflix teams.',
 
-    // 8. Northeastern Research, SPHERE & Medical GPU (10)
-    'Tell me about Samarth’s NSF SPHERE Research Engineer work at Northeastern.',
-    'How did Samarth harden and scale server-side IoT testbeds for SPHERE?',
-    'What automated performance debugging research did he do with Prof. Jenny Ren?',
-    'How does Samarth combine static and dynamic analysis for bug localization?',
-    'Explain Samarth’s 60x GPU throughput speedup in DICOM myocardium analysis.',
-    'How did CuPy and OpenCV multiprocessing accelerate medical imaging at DSCE?',
-    'Summarize Samarth’s MS in Computer Science focus at Northeastern (2024–2025).',
-    'How did Samarth’s BE CS foundation at DSCE launch his systems career?',
-    'What networking security lessons came out of Northeastern’s Cyber Institute?',
-    'How does Samarth bridge academic systems research into production engineering?',
+    // 8. Stripe (4)
+    'How does Samarth’s AWS IAM least-privilege & API reliability experience align with Stripe?',
+    'Explain how ButterDB WAL durability & MVCC reasoning map to Stripe ledger & database infra.',
+    'How does Samarth’s Postgres optimization and 100+ Django API scaling translate to Stripe?',
+    'What zero-trust & agent PoP security patterns did Samarth build that resonate with Stripe?',
 
-    // 9. Full-Stack, Testing, Open Source & Habits (10)
-    'What did Samarth build across his 55+ open-source GitHub repositories?',
-    'Tell me about Samarth’s FUSE filesystems and virtual memory kernel repos.',
-    'Explain Samarth’s Java Portfolio MVC app backed by 100+ JUnit tests.',
-    'What workflows power Samarth’s React, Node.js, and MongoDB Q&A platform?',
-    'Which of Samarth’s four Hashnode essays is the best technical starting point?',
-    'What TDD and code-quality practices does Samarth emphasize in backend work?',
-    'Summarize Samarth’s consistent coding habits across LeetCode and GitHub.',
-    'How does Samarth’s TypeScript work span frontend UI and Ableton SDK tooling?',
-    'Which project best showcases Samarth’s command of Linux kernel & network I/O?',
-    'Ask me to rank Samarth’s top 3 engineering builds by technical difficulty.',
+    // 9. Databricks (4)
+    'How does MetaPruning’s interval-tree lakehouse pruning apply to Databricks Photon & Delta?',
+    'Compare Samarth’s Orion C++23 Ray-like runtime to Databricks distributed compute engines.',
+    'Walk through Samarth’s storage engine & parquet pruning research for Databricks Lakehouse roles.',
+    'How does Samarth’s Kafka/Kubernetes JobHarvestor pipeline compare to Databricks data ingestion?',
 
-    // 10. Community, Collaboration & Next Steps (10)
-    'How is Samarth involved in Boston Code & Coffee and local AI Meetups?',
-    'What kinds of backend, systems, or AI teams is Samarth best suited to join?',
-    'Help me draft 3 deep-dive interview questions tailored to Samarth’s resume.',
-    'Which repo should an interviewer read first to evaluate Samarth’s Rust code?',
-    'Which repo best demonstrates Samarth’s C++23 and concurrency mastery?',
-    'Compare how Samarth approaches distributed storage vs distributed compute.',
-    'What makes Samarth’s mix of Seattle AWS scale and startup speed valuable?',
-    'Summarize Samarth’s measurable engineering metrics (5x, 70%, 60x, 100+ APIs).',
-    'Give me the direct links to book time or email Samarth right after this chat.',
-    'What would Samarth build first if joining an infrastructure engineering team?'
+    // 10. Snowflake (4)
+    'Explain how ButterDB & MetaPruning align directly with Snowflake Storage & Query Optimizer teams.',
+    'How does Samarth’s MongoDB WiredTiger TTL regression analysis translate to Snowflake systems?',
+    'Compare B-Trees vs LSM trees from Samarth’s essay for Snowflake Database Internals roles.',
+    'How does Samarth’s C++23 memory & latency profiling prepare him for Snowflake Core Engineering?',
+
+    // 11. Jane Street (4)
+    'How does Samarth’s thread-per-core Rust work in Tetrux fit Jane Street ultra-low-latency systems?',
+    'Explain Samarth’s compiler frontend work in Simple Rust for Jane Street language/tools teams.',
+    'How does Samarth’s kqueue/epoll & AF_XDP zero-copy design translate to Jane Street Networking?',
+    'Walk through Samarth’s deterministic memory safety & systems debugging style for Jane Street.',
+
+    // 12. Citadel (4)
+    'Why does Samarth’s modern C++23 runtime Orion stand out for Citadel Core Engineering?',
+    'How did Samarth diagnose a 57% WiredTiger tail-latency regression relevant to Citadel?',
+    'Compare Tetrux’s deterministic Rust L4 packet path to Citadel high-throughput infrastructure.',
+    'Summarize Samarth’s C++23, Rust, and Python performance tuning fit for Citadel Quant Infra.',
+
+    // 13. Hudson River Trading (4)
+    'How does Samarth’s C++23 & Rust zero-copy I/O background align with Hudson River Trading?',
+    'Explain how Tetrux avoids allocations & locks per core in a way Hudson River Trading values.',
+    'Which C++23 concurrency & RPC benchmarks from Orion suit Hudson River Trading teams?',
+    'How does Samarth’s Linux FUSE & virtual-memory kernel exploration align with Hudson River Trading?',
+
+    // 14. Two Sigma (4)
+    'How does Samarth’s Python/C++23 hybrid runtime experience fit Two Sigma Modeling & Core Infra?',
+    'Explain how JobHarvestor & MLInfra distributed pipelines map to Two Sigma Data Engineering.',
+    'What testing, TDD, and profiler automation does Samarth use that fits Two Sigma standards?',
+    'Summarize Samarth’s Northeastern ML/systems research for Two Sigma engineering teams.',
+
+    // 15. Jump Trading (4)
+    'How do AF_XDP, UMEM rings, and io_uring in Tetrux relate to Jump Trading low-latency infra?',
+    'Walk through Samarth’s C++23 lock/object lifecycle patterns in Orion for Jump Trading.',
+    'How does Samarth’s Rust zero-unsafe discipline in Simple Rust compare to Jump Trading tooling?',
+    'Which GitHub repos best showcase Samarth’s packet-level & bare-metal speed for Jump Trading?',
+
+    // 16. xAI (4)
+    'How does Orion’s C++23 distributed scheduler align with xAI large-cluster runtime engineering?',
+    'Explain how S3 Hive’s encrypted peer-to-peer Rust storage maps to xAI checkpoint storage teams.',
+    'How does Samarth’s Triton/ONNX serving pipeline in MLInfra translate to xAI Inference?',
+    'Evaluate Samarth’s high-velocity shipping cadence from Seattle AWS & Draup for xAI.',
+
+    // 17. Perplexity (4)
+    'How does Samarth’s Elasticsearch & real-time RAG pipeline work fit Perplexity Search Infra?',
+    'Explain how Luma AI’s sub-second streaming SSE + voice agent orchestration compares to Perplexity.',
+    'How does JobHarvestor’s URL deduplication & Kafka crawler pipeline map to Perplexity indexing?',
+    'Walk through Samarth’s low-latency API caching & LLM tooling for Perplexity Engineering.',
+
+    // 18. Cursor (4)
+    'How does Samarth’s Simple Rust compiler frontend & static-analysis background fit Cursor teams?',
+    'Explain how Bitmoji Dock & Ableton AI Copilot showcase IDE-grade AI UX fit for Cursor.',
+    'How does Samarth’s Prof. Jenny Ren performance debugging research apply to Cursor code intel?',
+    'Compare Samarth’s latency-obsessed streaming AI interfaces to Cursor’s product philosophy.',
+
+    // 19. Scale AI (4)
+    'How does Samarth’s multi-agent orchestration (Secret Hitler AI & Luma) fit Scale AI?',
+    'Explain how JobHarvestor’s Kafka/K8s/DLQ architecture maps to Scale AI data pipelines.',
+    'How does Samarth’s automated evaluation & static/dynamic bug localization fit Scale AI teams?',
+    'Summarize Samarth’s full-stack TypeScript + Python/FastAPI speed for Scale AI roles.',
+
+    // 20. Cloudflare (4)
+    'How does Tetrux (thread-per-core Rust L4 LB with Maglev & AF_XDP) mirror Cloudflare Pingora?',
+    'Explain how S3 Hive’s decentralized Rust object store compares to Cloudflare R2 architecture.',
+    'How does Samarth’s edge authentication & Twilio/FastAPI reverse-proxy work fit Cloudflare?',
+    'Walk through why Cloudflare edge networking teams should inspect Samarth’s Rust repos first.',
+
+    // 21. Airbnb (4)
+    'How does Samarth’s AWS IAM trust architecture & spam screening align with Airbnb Trust teams?',
+    'Explain how Samarth scaled 100+ search/analytics APIs at Draup in ways valuable to Airbnb.',
+    'How does Samarth pair full-stack UI craft with resilient Postgres/Redis backends for Airbnb?',
+    'What Datadog observability (40% faster ops) practices does Samarth bring to Airbnb Services?',
+
+    // 22. Uber (4)
+    'How does Samarth’s Kafka, Redis, & high-throughput API work translate to Uber Core Infra?',
+    'Explain how Tetrux P2C & Maglev load balancing address tail-latency spikes at Uber scale.',
+    'How does MetaPruning’s lakehouse interval pruning connect to Uber’s analytical storage stack?',
+    'Compare Samarth’s real-time telephony voice bridge latency budget to Uber Marketplace systems.',
+
+    // 23. Palantir (4)
+    'How does Samarth’s AWS IAM fine-grained authorization experience map directly to Palantir?',
+    'Explain how MetaPruning’s metadata lakehouse pruning relates to Palantir Foundry datasets.',
+    'How does Samarth’s NSF SPHERE Cyber Security testbed work align with Palantir Fed/Sec teams?',
+    'Evaluate Samarth’s ability to ship full-stack React/Python data platforms fast for Palantir.',
+
+    // 24. Coinbase (4)
+    'How do Samarth’s Ed25519 Proof-of-Possession & AWS IAM skills apply to Coinbase Security?',
+    'Explain how S3 Hive’s encrypted self-healing P2P storage aligns with Coinbase distributed infra.',
+    'How does ButterDB’s transactional WAL durability relate to Coinbase high-integrity backends?',
+    'Summarize Samarth’s API rate-limiting, audit-logging, and zero-trust posture for Coinbase.',
+
+    // 25. Waymo (4)
+    'How does Samarth’s C++23 Orion runtime & 60x GPU imaging work translate to Waymo Systems?',
+    'Explain how NSF SPHERE IoT hardening & real-time telemetry reliability map to Waymo Infra.',
+    'How does MLInfra (Triton, ONNX, GCP) connect to Waymo onboard/offboard ML workflows?',
+    'Compare Samarth’s C++23 performance debugging & data pipeline work to Waymo Storage & Sim.'
   ];
 
   let memoryDeck = null;
